@@ -1,0 +1,56 @@
+{
+  "id": "./",
+  "name": "Pulsar",
+  "short_name": "Pulsar",
+  "description": "Pulsar — Tu salud financiera, en ritmo. App local-first para diagnóstico, control de fugas, metas y salida de deudas.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0D9468",
+  "background_color": "#F6F8F7",
+  "categories": ["finance", "productivity"],
+  "shortcuts": [
+    {
+      "name": "Registrar movimiento",
+      "short_name": "Registrar",
+      "description": "Ir directo a tus movimientos y fugas del mes",
+      "url": "./#movimientos",
+      "icons": [{ "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Ver Salud Financiera",
+      "short_name": "Salud",
+      "description": "Ver tu Score y próximos pasos",
+      "url": "./#salud",
+      "icons": [{ "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="pulsarP" x1="36" y1="24" x2="92" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#F4F7F5" stroke="#E2E8F0" stroke-width="2" />
+  <path
+    d="M44 96V56C44 40.5 55.5 30 69 30C82.5 30 92 40 92 53.5C92 67 82 77 67 77C56 77 44 82 44 96Z"
+    stroke="url(#pulsarP)"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="91" cy="31" r="6.5" fill="#10B981" />
+</svg>

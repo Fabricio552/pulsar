@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tests — Pulsar</title>
+    <link rel="stylesheet" href="./src/styles/app.css" />
+  </head>
+  <body style="padding:28px;max-width:860px;margin:0 auto;">
+    <header style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+      <div>
+        <h1 style="margin:0;">Suite de Tests — Pulsar</h1>
+        <p class="muted" id="test-summary">Ejecutando pruebas unitarias...</p>
+      </div>
+      <a href="./index.html" class="btn btn-secondary">Volver a la App</a>
+    </header>
+    <div class="card">
+      <ul class="leak-list" id="test-list"></ul>
+    </div>
+
+    <script type="module">
+      import { runAllTests } from './src/engine/tests.js';
+
+      const results = await runAllTests();
+      const passed = results.filter((r) => r.passed).length;
+      const failed = results.length - passed;
+
+      window.__TEST_RESULTS__ = { total: results.length, passed, failed, results };
+
+      const summaryEl = document.getElementById('test-summary');
+      summaryEl.innerHTML =
+        failed === 0
+          ? `<span class="badge badge-ok">PASS: ${passed}/${results.length} pruebas aprobadas</span>`
+          : `<span class="badge badge-danger">FAIL: ${failed} fallidas de ${results.length}</span>`;
+
+      const listEl = document.getElementById('test-list');
+      listEl.innerHTML = results
+        .map(
+          (r) => `
+          <li class="leak-item">
+            <div>
+              <strong>${r.name}</strong>
+              ${r.error ? `<div class="text-neg small">${r.error}</div>` : ''}
+            </div>
+            <span class="badge ${r.passed ? 'badge-ok' : 'badge-danger'}">${r.passed ? 'PASS' : 'FAIL'}</span>
+          </li>
+        `
+        )
+        .join('');
+    </script>
+  </body>
+</html>

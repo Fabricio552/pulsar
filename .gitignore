@@ -1,0 +1,22 @@
+# Python y sistema operativo
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secretos, entorno y respaldos personales (evita subir finanzas reales por error)
+.env
+.env.*
+*.pem
+*.key
+*backup*.json
+pulsar-respaldo*.json
+pulsar-movimientos*.csv
+
+# Prototipos de diseño y archivos temporales fuera de producción
+*.zip
+stitch_pulso_financiero_app.zip
+logos.html
+assets/logos/

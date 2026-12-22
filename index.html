@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#0D9468" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0B1110" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Pulsar" />
+    <meta
+      name="description"
+      content="Pulsar — App local-first para diagnosticar y mejorar tu salud financiera, detectar gastos hormiga, cumplir metas y salir de deudas."
+    />
+    <title>Pulsar — Tu Salud Financiera</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./src/styles/app.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Navegación principal">
+        <a href="#salud" class="brand">
+          <img src="./assets/icon-192.png" alt="Pulsar" />
+          <span>
+            <span class="brand-title">Pulsar</span>
+            <span class="brand-sub">Tu salud financiera, en ritmo</span>
+          </span>
+        </a>
+
+        <button type="button" class="btn btn-primary" id="global-add-btn">
+          + Registrar movimiento
+        </button>
+
+        <nav class="nav-list" id="desktop-nav">
+          <a href="#salud" class="nav-link" data-route="salud">Salud Financiera</a>
+          <a href="#movimientos" class="nav-link" data-route="movimientos">Movimientos y Fugas</a>
+          <a href="#metas" class="nav-link" data-route="metas">Metas y Deudas</a>
+          <a href="#coach" class="nav-link" data-route="coach">Hábitos y Coach</a>
+          <a href="#configuracion" class="nav-link" data-route="configuracion">Configuración</a>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button type="button" class="btn btn-secondary btn-sm" id="sidebar-install-btn" hidden>
+            Instalar app
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="theme-quick-toggle" style="justify-content:flex-start;">
+            Cambiar tema
+          </button>
+          <span class="privacy-pill">100% Local · Privacidad total</span>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <header class="mobile-topbar">
+          <a href="#salud" class="brand" style="padding:0;">
+            <img src="./assets/icon-192.png" alt="Pulsar" style="width:28px;height:28px;border-radius:8px;" />
+            <span class="brand-title">Pulsar</span>
+          </a>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="icon-btn" id="mobile-theme-toggle" aria-label="Cambiar tema"></button>
+            <button type="button" class="btn btn-primary btn-sm" id="mobile-add-btn">+ Nuevo</button>
+          </div>
+        </header>
+
+        <main id="app-view" class="view-container" tabindex="-1"></main>
+      </div>
+    </div>
+
+    <nav class="mobile-bottomnav" id="mobile-nav" aria-label="Navegación móvil">
+      <a href="#salud" class="mobile-nav-link" data-route="salud">Salud</a>
+      <a href="#movimientos" class="mobile-nav-link" data-route="movimientos">Movim.</a>
+      <a href="#metas" class="mobile-nav-link" data-route="metas">Metas</a>
+      <a href="#coach" class="mobile-nav-link" data-route="coach">Coach</a>
+      <a href="#configuracion" class="mobile-nav-link" data-route="configuracion">Ajustes</a>
+    </nav>
+
+    <dialog id="tx-dialog" aria-modal="true"></dialog>
+    <dialog id="csv-dialog" aria-modal="true"></dialog>
+    <dialog id="confirm-dialog" aria-modal="true"></dialog>
+    <dialog id="decision-dialog" aria-modal="true"></dialog>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
