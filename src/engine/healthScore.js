@@ -7,6 +7,7 @@ import { convertAmount, formatMoney, formatMonthLabel, getMonthKey, shiftMonth }
 import { getCategoryById } from '../state/categories.js';
 import { detectFinancialLeaks } from './leakDetector.js';
 import { simulateDebtPayoff } from './debtPlanner.js';
+import { evaluateCreditCards } from './creditCardEngine.js';
 
 function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
@@ -77,7 +78,7 @@ export function computeFinancialHealth(state, selectedMonthKey) {
       explicitSavings += amountPrimary;
     } else {
       expenses += amountPrimary;
-      if (tx.categoryId === 'deuda') monthlyDebtPaidInTxs += amountPrimary;
+      if (tx.categoryId === 'deuda' && !tx.isCardPayment) monthlyDebtPaidInTxs += amountPrimary;
       if (bucket === 'need') need += amountPrimary;
       else if (bucket === 'saving') explicitSavings += amountPrimary;
       else want += amountPrimary;
@@ -147,12 +148,16 @@ export function computeFinancialHealth(state, selectedMonthKey) {
   const debtToIncomeRatio = income > 0 ? monthlyDebtMinimums / income : monthlyDebtMinimums > 0 ? 1 : 0;
   const debtZone = debtToIncomeRatio > 0.35 ? 'danger' : debtToIncomeRatio >= 0.15 ? 'warn' : 'ok';
 
+  // Credit card unpaid statement for this month (no double-counting once paid)
+  const cardEval = evaluateCreditCards(state, selectedMonthKey);
+  const unpaidCardStatement = cardEval.totalUnpaidStatementPrimary;
+
   // Free-money & anti-relapse mini-cushion calculations without double-counting paid debts
   const essentialNonDebt = Math.max(0, need - monthlyDebtPaidInTxs);
   const unpaidDebtMinimums = Math.max(0, monthlyDebtMinimums - monthlyDebtPaidInTxs);
-  const committedMonthlyOutflow = essentialNonDebt + Math.max(monthlyDebtMinimums, monthlyDebtPaidInTxs);
+  const committedMonthlyOutflow = essentialNonDebt + Math.max(monthlyDebtMinimums, monthlyDebtPaidInTxs) + unpaidCardStatement;
   const monthlyFreeCapacity = income - committedMonthlyOutflow;
-  const remainingFreeMoney = income - expenses - unpaidDebtMinimums;
+  const remainingFreeMoney = income - expenses - unpaidDebtMinimums - unpaidCardStatement;
   const miniEmergencyTarget = essentialMonthlyAvg;
   const miniEmergencyCompleted = emergencyMonths >= 1;
 
@@ -431,6 +436,8 @@ export function computeFinancialHealth(state, selectedMonthKey) {
       monthlyDebtMinimums,
       monthlyDebtPaidInTxs,
       unpaidDebtMinimums,
+      unpaidCardStatement,
+      creditCardUsedPrimary: cardEval.totalUsedPrimary,
       committedMonthlyOutflow,
       monthlyFreeCapacity,
       remainingFreeMoney,

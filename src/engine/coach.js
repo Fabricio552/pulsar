@@ -18,6 +18,7 @@ import {
   evaluateCategoryBudgets,
   evaluateRecurringTemplates,
 } from './planningEngine.js';
+import { evaluateCreditCards } from './creditCardEngine.js';
 
 export function buildFinancialContextSummary(state, selectedMonthKey) {
   const health = computeFinancialHealth(state, selectedMonthKey);
@@ -47,6 +48,7 @@ export function buildFinancialContextSummary(state, selectedMonthKey) {
   const cooling = evaluateCoolingQueue(state, selectedMonthKey);
   const budgets = evaluateCategoryBudgets(state, selectedMonthKey);
   const recurring = evaluateRecurringTemplates(state, selectedMonthKey);
+  const cardEval = evaluateCreditCards(state, selectedMonthKey);
 
   return [
     `Mes analizado: ${formatMonthLabel(selectedMonthKey)} | Moneda principal: ${p}`,
@@ -54,6 +56,7 @@ export function buildFinancialContextSummary(state, selectedMonthKey) {
     `Ingresos del mes: ${formatMoney(health.metrics.income, p)} | Gastos: ${formatMoney(health.metrics.expenses, p)} | Dinero libre real: ${formatMoney(health.metrics.remainingFreeMoney, p)} | Tasa de ahorro: ${Math.round(health.metrics.savingsRate * 100)}%`,
     `Libre hoy: ${formatMoney(daily.freeToday, p)} (cupo diario ${formatMoney(daily.dailyBaseBudget, p)}, faltan ${daily.daysRemaining} días para el cobro del ${daily.nextPaydayLabel})`,
     `Pausa 48h: ${cooling.waiting.length} en espera (${cooling.readyCount} listas) | Salvado de impulsos: ${formatMoney(cooling.totalSavedFromImpulses, p)}`,
+    `Tarjetas de crédito: ${cardEval.cards.length} (cupo usado ${formatMoney(cardEval.totalUsedPrimary, p)} / ${formatMoney(cardEval.totalLimitPrimary, p)}, resumen pendiente ${formatMoney(cardEval.totalUnpaidStatementPrimary, p)})`,
     `Presupuestos por categoría: ${budgets.items.length} configurados (${budgets.overCount} excedidos, ${budgets.warnCount} en alerta ≥80%) | Plantillas pendientes: ${recurring.pendingCount}`,
     `Regla 50/30/20 actual: Necesidades ${Math.round(health.buckets.needPct)}% / Deseos ${Math.round(health.buckets.wantPct)}% / Ahorro ${Math.round(health.buckets.savingPct)}%`,
     `Fondo de emergencia: ${formatMoney(health.metrics.emergencyFundTotal, p)} (${health.metrics.emergencyMonths.toFixed(1)} meses de gastos esenciales, meta ${health.metrics.emergencyTargetMonths} meses)`,
@@ -167,6 +170,34 @@ export function answerLocally(question, state, selectedMonthKey) {
       `• **Suscripciones:** ${subs.count} servicios por **${formatMoney(subs.monthlyTotal, p)}/mes** (${formatMoney(subs.annualTotal, p)}/año).\n\n` +
       `Si reducís solo la mitad de tus gastos hormiga e invertís esa diferencia al 7% anual, en 5 años sumarías cerca de **${formatMoney(ant.fiveYearInvestedValue * 0.5, p)}**.`
     );
+  }
+
+  // 3b. Credit cards, available limit & installments
+  if (
+    q.includes('cupo') ||
+    q.includes('limite de') ||
+    q.includes('credito') ||
+    q.includes('resumen tarjeta') ||
+    q.includes('resumen de tarjeta') ||
+    q.includes('pagar resumen') ||
+    q.includes('cuotas') ||
+    q.includes('tarjetas de')
+  ) {
+    const cardEval = evaluateCreditCards(state, selectedMonthKey);
+    if (cardEval.cards.length > 0) {
+      const cardLines = cardEval.cards
+        .map(
+          (c) =>
+            `• **${c.name}:** Usado **${formatMoney(c.usedLimit, c.currency)}** / ${formatMoney(c.creditLimit, c.currency)} (${Math.round(c.utilizationPct)}%) · Disponible **${formatMoney(c.availableLimit, c.currency)}** · Resumen ${formatMonthLabel(selectedMonthKey)}: ${c.statementThisMonthUnpaid > 0 ? `${formatMoney(c.statementThisMonthUnpaid, c.currency)} pendiente` : 'sin pendiente'}`
+        )
+        .join('\n');
+      return (
+        `**Estado de tus tarjetas de crédito (${cardEval.cards.length}):**\n` +
+        `Cupo total usado: **${formatMoney(cardEval.totalUsedPrimary, p)} / ${formatMoney(cardEval.totalLimitPrimary, p)}** (${Math.round(cardEval.overallUtilizationPct)}%) · Resumen pendiente del mes: **${formatMoney(cardEval.totalUnpaidStatementPrimary, p)}**.\n\n` +
+        `${cardLines}\n\n` +
+        `Podés registrar compras en cuotas y pagar resúmenes en **Metas y Deudas → Tarjetas**.`
+      );
+    }
   }
 
   // 4. Debt strategy

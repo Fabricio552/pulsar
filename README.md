@@ -29,6 +29,7 @@ Aplicación web progresiva (**PWA**) y **100% local-first** diseñada para diagn
 - **Presupuestos mensuales por categoría**: topes con barras de avance, alertas al **80%** y **≥100%** integradas en *Movimientos*, *Pulso semanal* y el *Coach*.
 - **Plantillas de movimientos recurrentes**: ingresos, gastos y ahorros fijos aplicables en 1 clic por mes sin duplicados.
 - **Comparativa mes a mes y recordatorio de respaldo**: deltas frente al mes previo en *Salud Financiera* y aviso configurable para exportar copia JSON local.
+- **Tarjetas de crédito y compras en cuotas** (`#tarjetas`): creá tarjetas programables con cualquier límite y moneda, días de cierre y vencimiento, registrá compras en cuotas sin descontar caja hoy, seguí tu cupo usado/disponible, proyección a 6 meses y pagá el resumen mensual en un clic liberando cupo sin doble conteo.
 
 ---
 
@@ -63,7 +64,7 @@ python server.py --port 8080
 ```
 
 - App local: `http://127.0.0.1:8080/`
-- Suite de tests unitarios (25 pruebas): `http://127.0.0.1:8080/tests.html`
+- Suite de tests unitarios (30 pruebas): `http://127.0.0.1:8080/tests.html`
 
 Para probarla desde el celular en la misma red Wi-Fi:
 

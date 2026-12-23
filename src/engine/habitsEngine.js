@@ -24,6 +24,7 @@ import {
   simulateDebtWithCustomSchedule,
 } from './debtPlanner.js';
 import { evaluateCategoryBudgets } from './planningEngine.js';
+import { evaluateCreditCards } from './creditCardEngine.js';
 
 export const MOOD_META = {
   tranquilo: { id: 'tranquilo', label: 'Tranquilo', group: 'calm', color: '#059669' },
@@ -418,6 +419,7 @@ export function buildWeeklyCheckInSummary(state, selectedMonthKey, referenceDate
   const coolingQueue = evaluateCoolingQueue(state, currentMonthKey, referenceDate);
   const readyCoolingCount = coolingQueue.readyCount;
   const budgets = evaluateCategoryBudgets(state, currentMonthKey);
+  const cardEval = evaluateCreditCards(state, currentMonthKey, referenceDate);
 
   // Unified early alerts (max 5, ordered by urgency)
   const earlyAlerts = [];
@@ -439,6 +441,22 @@ export function buildWeeklyCheckInSummary(state, selectedMonthKey, referenceDate
           : `${topBudgetAlert.name} al ${Math.round(topBudgetAlert.pct)}% de su tope`,
       detail: `Gastaste ${formatMoney(topBudgetAlert.spentPrimary, primary)} de ${formatMoney(topBudgetAlert.limitPrimary, primary)}.`,
       route: '#movimientos',
+    });
+  }
+  const alertCard = cardEval.cards.find(
+    (c) => c.utilizationPct >= 75 || (c.statementThisMonthUnpaid > 0 && c.daysUntilDue !== null && c.daysUntilDue <= 7)
+  );
+  if (alertCard) {
+    const isDueSoon = alertCard.statementThisMonthUnpaid > 0 && alertCard.daysUntilDue !== null && alertCard.daysUntilDue <= 7;
+    earlyAlerts.push({
+      severity: alertCard.utilizationPct >= 85 || (isDueSoon && alertCard.daysUntilDue <= 2) ? 'danger' : 'warn',
+      title: isDueSoon
+        ? `Resumen ${alertCard.name} vence ${alertCard.daysUntilDue === 0 ? 'hoy' : `en ${alertCard.daysUntilDue}d`}`
+        : `Cupo alto en ${alertCard.name} (${Math.round(alertCard.utilizationPct)}%)`,
+      detail: isDueSoon
+        ? `Pendiente: ${formatMoney(alertCard.statementThisMonthUnpaid, alertCard.currency)}.`
+        : `Usado ${formatMoney(alertCard.usedLimit, alertCard.currency)} de ${formatMoney(alertCard.creditLimit, alertCard.currency)}.`,
+      route: '#tarjetas',
     });
   }
   if (dueThisWeek.length > 0) {

@@ -5,6 +5,10 @@
 import { convertAmount, DEFAULT_EXCHANGE_RATES, getTodayISO } from './currencies.js';
 import { createDemoState, createEmptyState } from './seedData.js';
 import { normalizeCustomCategory, setCustomCategories } from './categories.js';
+import {
+  computeFirstBillingMonth,
+  getPurchaseBillingMonths,
+} from '../engine/creditCardEngine.js';
 
 const DB_NAME = 'PulsoFinancieroDB';
 const DB_VERSION = 1;
@@ -212,6 +216,57 @@ function normalizeRecurringTemplate(tpl, defaultCurrency = 'USD') {
   };
 }
 
+function normalizeCreditCard(c, defaultCurrency = 'USD') {
+  const rawClose = Math.round(Number(c?.closingDay));
+  const closingDay = Number.isInteger(rawClose) && rawClose >= 1 && rawClose <= 31 ? rawClose : 20;
+  const rawDue = Math.round(Number(c?.dueDay));
+  const dueDay = Number.isInteger(rawDue) && rawDue >= 1 && rawDue <= 31 ? rawDue : 5;
+  const rawColor = String(c?.color || '').trim();
+  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : '#0284C7';
+  return {
+    id: c?.id || generateId('card'),
+    name: String(c?.name || 'Tarjeta de crédito').trim().slice(0, 50),
+    creditLimit: Math.max(0, Number(c?.creditLimit) || 0),
+    currency: c?.currency || defaultCurrency,
+    closingDay,
+    dueDay,
+    color,
+    note: String(c?.note || '').trim().slice(0, 120),
+  };
+}
+
+function normalizeCardPurchase(p, defaultCurrency = 'USD') {
+  const installments = Math.min(60, Math.max(1, Math.round(Number(p?.installments) || 1)));
+  const date = typeof p?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : getTodayISO();
+  const firstBillingMonth =
+    typeof p?.firstBillingMonth === 'string' && /^\d{4}-\d{2}$/.test(p.firstBillingMonth)
+      ? p.firstBillingMonth
+      : computeFirstBillingMonth(date, 20);
+  const billingMonths = getPurchaseBillingMonths({ firstBillingMonth, installments });
+  let paidMonths = Array.isArray(p?.paidMonths)
+    ? Array.from(new Set(p.paidMonths.filter((m) => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m))))
+    : [];
+  const legacyPaid = Math.max(0, Math.round(Number(p?.paidInstallments) || 0));
+  if (!paidMonths.length && legacyPaid > 0) {
+    paidMonths = billingMonths.slice(0, Math.min(installments, legacyPaid));
+  }
+  const bucket = p?.bucket === 'need' ? 'need' : 'want';
+  return {
+    id: p?.id || generateId('cp'),
+    cardId: String(p?.cardId || '').trim(),
+    description: String(p?.description || 'Compra con tarjeta').trim().slice(0, 100),
+    totalAmount: Math.max(0, Math.abs(Number(p?.totalAmount) || 0)),
+    currency: p?.currency || defaultCurrency,
+    categoryId: p?.categoryId || 'compras',
+    bucket,
+    date,
+    installments,
+    firstBillingMonth,
+    paidMonths,
+    note: String(p?.note || '').trim().slice(0, 140),
+  };
+}
+
 function buildClampedDate(monthKey, dayOfMonth) {
   const [y, m] = String(monthKey || getTodayISO().slice(0, 7)).split('-').map(Number);
   const maxDay = new Date(y, m, 0).getDate();
@@ -275,6 +330,12 @@ function normalizeState(raw) {
     weeklyCheckIns: Array.isArray(raw?.weeklyCheckIns) ? raw.weeklyCheckIns.map(normalizeWeeklyCheckIn).filter((w) => w.weekKey) : [],
     subscriptionFlags: raw?.subscriptionFlags && typeof raw.subscriptionFlags === 'object' ? raw.subscriptionFlags : {},
     debtExtraMonthly: Number.isFinite(Number(raw?.debtExtraMonthly)) ? Number(raw.debtExtraMonthly) : 50,
+    creditCards: Array.isArray(raw?.creditCards)
+      ? raw.creditCards.map((c) => normalizeCreditCard(c, primary)).filter((c) => c.creditLimit >= 0)
+      : [],
+    cardPurchases: Array.isArray(raw?.cardPurchases)
+      ? raw.cardPurchases.map((p) => normalizeCardPurchase(p, primary)).filter((p) => p.cardId && p.totalAmount > 0)
+      : [],
   };
 }
 
@@ -1055,6 +1116,9 @@ class Store {
             ? { ...tpl, categoryId: fallbackFor(tpl.type), bucket: tpl.type === 'expense' ? tpl.bucket || fallbackBucket(tpl.type) : fallbackBucket(tpl.type) }
             : tpl
         ),
+        cardPurchases: (prev.cardPurchases || []).map((p) =>
+          p.categoryId === id ? { ...p, categoryId: 'otros_gastos' } : p
+        ),
       };
     });
   }
@@ -1185,6 +1249,178 @@ class Store {
 
   recordBackupExport() {
     this.updateSettings({ lastBackupAt: new Date().toISOString() });
+  }
+
+  // --- Credit Cards & Installment Purchases ---
+  addCreditCard(card) {
+    const primary = this.getState().settings.primaryCurrency || 'USD';
+    const item = normalizeCreditCard({ ...card, id: generateId('card') }, primary);
+    if (!item.name || item.creditLimit <= 0) return null;
+    this.setState((prev) => ({
+      ...prev,
+      creditCards: [...(prev.creditCards || []), item],
+    }));
+    return item;
+  }
+
+  updateCreditCard(id, patch) {
+    const primary = this.getState().settings.primaryCurrency || 'USD';
+    this.setState((prev) => ({
+      ...prev,
+      creditCards: (prev.creditCards || []).map((c) =>
+        c.id === id ? normalizeCreditCard({ ...c, ...patch, id }, primary) : c
+      ),
+    }));
+  }
+
+  deleteCreditCard(id) {
+    this.setState((prev) => ({
+      ...prev,
+      creditCards: (prev.creditCards || []).filter((c) => c.id !== id),
+      cardPurchases: (prev.cardPurchases || []).filter((p) => p.cardId !== id),
+    }));
+  }
+
+  addCardPurchase(purchase) {
+    const state = this.getState();
+    const primary = state.settings.primaryCurrency || 'USD';
+    const card = (state.creditCards || []).find((c) => c.id === purchase?.cardId);
+    if (!card) return null;
+    const date = purchase?.date || getTodayISO();
+    const firstBillingMonth =
+      typeof purchase?.firstBillingMonth === 'string' && /^\d{4}-\d{2}$/.test(purchase.firstBillingMonth)
+        ? purchase.firstBillingMonth
+        : computeFirstBillingMonth(date, card.closingDay);
+    const item = normalizeCardPurchase(
+      {
+        ...purchase,
+        id: generateId('cp'),
+        cardId: card.id,
+        currency: purchase?.currency || card.currency || primary,
+        date,
+        firstBillingMonth,
+      },
+      card.currency || primary
+    );
+    if (!item.description || item.totalAmount <= 0) return null;
+    this.setState((prev) => ({
+      ...prev,
+      cardPurchases: [item, ...(prev.cardPurchases || [])],
+    }));
+    return item;
+  }
+
+  updateCardPurchase(id, patch) {
+    const primary = this.getState().settings.primaryCurrency || 'USD';
+    this.setState((prev) => ({
+      ...prev,
+      cardPurchases: (prev.cardPurchases || []).map((p) =>
+        p.id === id ? normalizeCardPurchase({ ...p, ...patch, id }, primary) : p
+      ),
+    }));
+  }
+
+  deleteCardPurchase(id) {
+    this.setState((prev) => ({
+      ...prev,
+      cardPurchases: (prev.cardPurchases || []).filter((p) => p.id !== id),
+    }));
+  }
+
+  payCardPurchaseInstallment(purchaseId, monthKey = null, recordTransaction = true) {
+    const state = this.getState();
+    const purchase = (state.cardPurchases || []).find((p) => p.id === purchaseId);
+    if (!purchase) return { ok: false, reason: 'not_found' };
+    const card = (state.creditCards || []).find((c) => c.id === purchase.cardId);
+    const billingMonths = getPurchaseBillingMonths(purchase);
+    const paidSet = new Set(Array.isArray(purchase.paidMonths) ? purchase.paidMonths : []);
+
+    const targetMonth = monthKey && billingMonths.includes(monthKey)
+      ? monthKey
+      : billingMonths.find((m) => !paidSet.has(m));
+    if (!targetMonth) return { ok: false, reason: 'all_paid' };
+    if (paidSet.has(targetMonth)) return { ok: false, reason: 'already_paid' };
+
+    const installmentIdx = billingMonths.indexOf(targetMonth);
+    const installmentAmount = Number((purchase.totalAmount / purchase.installments).toFixed(2));
+    const txItem = {
+      id: generateId('tx'),
+      date: getTodayISO(),
+      type: 'expense',
+      amount: installmentAmount,
+      currency: purchase.currency || card?.currency || state.settings.primaryCurrency || 'USD',
+      categoryId: purchase.categoryId || 'compras',
+      bucket: purchase.bucket || 'want',
+      description: `${purchase.description} (cuota ${installmentIdx + 1}/${purchase.installments}${card ? ` · ${card.name}` : ''})`,
+      isRecurring: false,
+      isCardPayment: true,
+      note: purchase.note || `Resumen ${targetMonth}`,
+    };
+
+    this.setState((prev) => ({
+      ...prev,
+      cardPurchases: (prev.cardPurchases || []).map((p) =>
+        p.id === purchaseId
+          ? { ...p, paidMonths: Array.from(new Set([...(p.paidMonths || []), targetMonth])).sort() }
+          : p
+      ),
+      transactions: recordTransaction ? [txItem, ...(prev.transactions || [])] : prev.transactions,
+    }));
+
+    return { ok: true, monthKey: targetMonth, installmentNumber: installmentIdx + 1, amount: installmentAmount };
+  }
+
+  payCreditCardStatement(cardId, monthKey, recordTransaction = true) {
+    const state = this.getState();
+    const primary = state.settings.primaryCurrency || 'USD';
+    const rates = state.settings.exchangeRates || {};
+    const targetMonth = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? monthKey : getTodayISO().slice(0, 7);
+    const card = (state.creditCards || []).find((c) => c.id === cardId);
+    if (!card) return { ok: false, reason: 'not_found' };
+
+    const toPay = [];
+    let totalCardCurrency = 0;
+
+    for (const p of state.cardPurchases || []) {
+      if (p.cardId !== cardId) continue;
+      const months = getPurchaseBillingMonths(p);
+      if (!months.includes(targetMonth)) continue;
+      const paidSet = new Set(Array.isArray(p.paidMonths) ? p.paidMonths : []);
+      if (paidSet.has(targetMonth)) continue;
+      const instAmt = p.totalAmount / p.installments;
+      totalCardCurrency += convertAmount(instAmt, p.currency || card.currency || primary, card.currency || primary, rates);
+      toPay.push(p.id);
+    }
+
+    if (!toPay.length) return { ok: false, reason: 'nothing_to_pay' };
+
+    const paySet = new Set(toPay);
+    const roundedTotal = Number(totalCardCurrency.toFixed(2));
+    const txItem = {
+      id: generateId('tx'),
+      date: getTodayISO(),
+      type: 'expense',
+      amount: roundedTotal,
+      currency: card.currency || primary,
+      categoryId: 'deuda',
+      bucket: 'need',
+      description: `Pago resumen ${card.name} (${targetMonth})`,
+      isRecurring: false,
+      isCardPayment: true,
+      note: `${toPay.length} ${toPay.length === 1 ? 'cuota cancelada' : 'cuotas canceladas'}`,
+    };
+
+    this.setState((prev) => ({
+      ...prev,
+      cardPurchases: (prev.cardPurchases || []).map((p) =>
+        paySet.has(p.id)
+          ? { ...p, paidMonths: Array.from(new Set([...(p.paidMonths || []), targetMonth])).sort() }
+          : p
+      ),
+      transactions: recordTransaction ? [txItem, ...(prev.transactions || [])] : prev.transactions,
+    }));
+
+    return { ok: true, count: toPay.length, totalCardCurrency: roundedTotal, currency: card.currency || primary };
   }
 
   // --- Settings & Backup ---

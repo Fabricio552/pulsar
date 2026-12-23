@@ -15,6 +15,7 @@ import {
   evaluateBackupStatus,
   evaluateCategoryBudgets,
 } from '../engine/planningEngine.js';
+import { evaluateCreditCards } from '../engine/creditCardEngine.js';
 import {
   bindInteractiveCharts,
   renderCashflowChart,
@@ -47,6 +48,39 @@ export function renderDashboardView(container, state, ctx) {
   const budgets = evaluateCategoryBudgets(state, ctx.selectedMonthKey);
   const comparison = computeMonthComparison(state, ctx.selectedMonthKey);
   const backupStatus = evaluateBackupStatus(state);
+  const cardEval = evaluateCreditCards(state, ctx.selectedMonthKey);
+
+  const cardsSummaryHTML = cardEval.cards.length
+    ? `
+      <section class="card" style="margin-bottom:18px;" aria-label="Resumen de tarjetas de crédito">
+        <div class="card-head" style="margin-bottom:8px;">
+          <h2 class="card-title">${icon('creditCard', 17)} Tarjetas de crédito (${cardEval.cards.length})</h2>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="badge ${cardEval.overallUtilizationPct > 70 ? 'badge-danger' : cardEval.overallUtilizationPct >= 30 ? 'badge-warn' : 'badge-ok'} num">${Math.round(cardEval.overallUtilizationPct)}% cupo usado</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="dash-add-cc-purchase">${icon('plus', 14)} Compra en cuotas</button>
+            <a href="#tarjetas" class="btn btn-ghost btn-sm">Ver tarjetas →</a>
+          </div>
+        </div>
+        <div class="progress-track" style="margin-bottom:8px;">
+          <div class="progress-fill ${cardEval.overallUtilizationPct > 70 ? 'fill-danger' : cardEval.overallUtilizationPct >= 30 ? 'fill-warn' : ''}" style="width:${Math.min(100, Math.round(cardEval.overallUtilizationPct))}%"></div>
+        </div>
+        <div class="grid-3" style="margin-bottom:0;gap:10px;">
+          <div class="kpi-card" style="padding:10px 12px;">
+            <div class="kpi-label">Cupo disponible</div>
+            <div class="kpi-value money text-pos" style="font-size:1.15rem;">${escapeHtml(formatMoney(cardEval.totalAvailablePrimary, p))}</div>
+          </div>
+          <div class="kpi-card" style="padding:10px 12px;">
+            <div class="kpi-label">Cupo usado</div>
+            <div class="kpi-value money" style="font-size:1.15rem;">${escapeHtml(formatMoney(cardEval.totalUsedPrimary, p))} <span class="muted small" style="font-weight:400;">/ ${escapeHtml(formatMoney(cardEval.totalLimitPrimary, p, { compact: true }))}</span></div>
+          </div>
+          <div class="kpi-card" style="padding:10px 12px;">
+            <div class="kpi-label">Resumen pendiente (${escapeHtml(formatMonthLabel(ctx.selectedMonthKey, true))})</div>
+            <div class="kpi-value money ${cardEval.totalUnpaidStatementPrimary > 0 ? 'text-neg' : ''}" style="font-size:1.15rem;">${escapeHtml(formatMoney(cardEval.totalUnpaidStatementPrimary, p))}</div>
+          </div>
+        </div>
+      </section>
+    `
+    : '';
 
   const backupBannerHTML = backupStatus.shouldRemind
     ? `
@@ -397,6 +431,8 @@ export function renderDashboardView(container, state, ctx) {
 
     ${habitPulseRowHTML}
 
+    ${cardsSummaryHTML}
+
     ${comparisonHTML}
 
     <section class="card hero-health">
@@ -453,6 +489,9 @@ export function renderDashboardView(container, state, ctx) {
     ctx.setSelectedMonth(shiftMonth(ctx.selectedMonthKey, 1));
   });
   container.querySelector('#dash-add-tx')?.addEventListener('click', () => openTransactionModal());
+  container.querySelector('#dash-add-cc-purchase')?.addEventListener('click', () =>
+    openTransactionModal(null, { paymentMethod: 'credit_card' })
+  );
   container.querySelector('#dash-open-purchase')?.addEventListener('click', () =>
     openDecisionModal('purchase', ctx.selectedMonthKey)
   );

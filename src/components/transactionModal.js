@@ -3,7 +3,7 @@
  * and live multicurrency conversion preview.
  */
 
-import { CURRENCIES, convertAmount, escapeHtml, formatMoney, getTodayISO } from '../state/currencies.js';
+import { CURRENCIES, convertAmount, escapeHtml, formatMoney, formatMonthLabel, getTodayISO, shiftMonth } from '../state/currencies.js';
 import {
   BUCKET_LABELS,
   CATEGORY_COLOR_PALETTE,
@@ -11,11 +11,14 @@ import {
   getCategoryById,
   suggestCategory,
 } from '../state/categories.js';
+import { computeFirstBillingMonth, evaluateCreditCards } from '../engine/creditCardEngine.js';
 import { store } from '../state/store.js';
 import { showToast } from './toast.js';
 import { icon } from './icons.js';
 
-export function openTransactionModal(existingTx = null) {
+const CARD_INSTALLMENT_PRESETS = [1, 3, 6, 9, 12, 18, 24];
+
+export function openTransactionModal(existingTx = null, options = {}) {
   const dialog = document.getElementById('tx-dialog');
   if (!dialog) return;
 
@@ -25,7 +28,10 @@ export function openTransactionModal(existingTx = null) {
   const isEdit = Boolean(existingTx);
 
   let currentType = existingTx?.type || 'expense';
+  let paymentMethod = !isEdit && options?.paymentMethod === 'credit_card' ? 'credit_card' : 'cash';
+  let selectedCardId = options?.cardId || (state.creditCards?.[0]?.id || '');
   let manualCatSelected = isEdit;
+  let manualFirstMonth = false;
 
   const initialCatId = existingTx?.categoryId || suggestCategory('', currentType, state.customCategories);
   const initialBucket = existingTx?.bucket || getCategoryById(initialCatId, state.customCategories).bucket;
@@ -33,6 +39,9 @@ export function openTransactionModal(existingTx = null) {
 
   const currencyOptions = CURRENCIES.map(
     (c) => `<option value="${c.code}" ${(existingTx?.currency || primary) === c.code ? 'selected' : ''}>${c.code} — ${escapeHtml(c.name)}</option>`
+  ).join('');
+  const shortCurOptions = CURRENCIES.map(
+    (c) => `<option value="${c.code}" ${c.code === primary ? 'selected' : ''}>${c.code}</option>`
   ).join('');
 
   dialog.innerHTML = `
@@ -47,6 +56,18 @@ export function openTransactionModal(existingTx = null) {
         <button type="button" class="seg-btn ${currentType === 'income' ? 'active' : ''}" data-tx-type="income">Ingreso</button>
         <button type="button" class="seg-btn ${currentType === 'saving' ? 'active' : ''}" data-tx-type="saving">Ahorro</button>
       </div>
+
+      ${
+        !isEdit
+          ? `<div class="field" id="tx-pay-method-wrap" ${currentType === 'expense' ? '' : 'hidden'}>
+              <span>Medio de pago</span>
+              <div class="segmented-control payment-method-toggle" role="group" aria-label="Medio de pago">
+                <button type="button" class="seg-btn ${paymentMethod === 'cash' ? 'active' : ''}" data-pay-method="cash">Contado / Débito</button>
+                <button type="button" class="seg-btn ${paymentMethod === 'credit_card' ? 'active' : ''}" data-pay-method="credit_card">${icon('creditCard', 14)} Tarjeta de crédito (cuotas)</button>
+              </div>
+            </div>`
+          : ''
+      }
 
       <div class="form-grid-2">
         <label class="field">
@@ -127,9 +148,9 @@ export function openTransactionModal(existingTx = null) {
       <div class="form-grid-2">
         <label class="field">
           <span>Fecha</span>
-          <input type="date" name="date" required value="${escapeHtml(existingTx?.date || getTodayISO())}" />
+          <input type="date" name="date" id="tx-date-input" required value="${escapeHtml(existingTx?.date || getTodayISO())}" />
         </label>
-        <label class="field field-checkbox">
+        <label class="field field-checkbox" id="tx-recurring-wrap" ${paymentMethod === 'credit_card' ? 'hidden' : ''}>
           <input type="checkbox" name="isRecurring" id="tx-is-recurring" ${existingTx?.isRecurring ? 'checked' : ''} />
           <span>Cargo mensual recurrente / suscripción</span>
         </label>
@@ -137,7 +158,73 @@ export function openTransactionModal(existingTx = null) {
 
       ${
         !isEdit
-          ? `<label class="field field-checkbox" id="tx-save-tpl-wrap" style="padding-top:0;" ${existingTx?.isRecurring ? '' : 'hidden'}>
+          ? `<div class="cc-purchase-panel" id="tx-cc-panel" ${currentType === 'expense' && paymentMethod === 'credit_card' ? '' : 'hidden'}>
+              <div class="field">
+                <div class="field-label-row">
+                  <label for="tx-card-select">Tarjeta de crédito</label>
+                  <button type="button" class="inline-link-btn" id="btn-toggle-inline-card">${icon('plus', 13)} Nueva tarjeta</button>
+                </div>
+                <select id="tx-card-select" name="cardId"></select>
+              </div>
+
+              <div class="inline-cat-creator" id="inline-card-creator" hidden>
+                <div class="inline-cat-head">
+                  <strong>${icon('creditCard', 14)} Nueva tarjeta (límite programable)</strong>
+                  <button type="button" class="icon-btn" id="btn-close-inline-card" aria-label="Cerrar">${icon('close', 14)}</button>
+                </div>
+                <div class="form-grid-2" style="gap:8px;">
+                  <label class="field">
+                    <span>Nombre</span>
+                    <input type="text" id="inline-card-name" maxlength="50" placeholder="Ej. Visa, Mastercard..." />
+                  </label>
+                  <label class="field">
+                    <span>Límite total</span>
+                    <input type="number" id="inline-card-limit" min="1" step="0.01" class="money" placeholder="Ej. 60000" />
+                  </label>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                  <label class="field">
+                    <span>Moneda</span>
+                    <select id="inline-card-currency">${shortCurOptions}</select>
+                  </label>
+                  <label class="field">
+                    <span>Día cierre</span>
+                    <input type="number" id="inline-card-closing" min="1" max="31" value="20" class="num" />
+                  </label>
+                  <label class="field">
+                    <span>Vence día</span>
+                    <input type="number" id="inline-card-due" min="1" max="31" value="5" class="num" />
+                  </label>
+                </div>
+                <div style="display:flex;justify-content:flex-end;">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-save-inline-card">Crear y seleccionar</button>
+                </div>
+              </div>
+
+              <div class="form-grid-2" style="gap:8px;">
+                <label class="field">
+                  <span>Cantidad de cuotas</span>
+                  <input type="number" id="tx-card-installments" name="installments" min="1" max="60" step="1" value="6" class="num" />
+                </label>
+                <label class="field">
+                  <span>Primera cuota en</span>
+                  <select id="tx-card-first-month" name="firstBillingMonth"></select>
+                </label>
+              </div>
+              <div class="quick-amount-chips" style="margin:0;">
+                ${CARD_INSTALLMENT_PRESETS.map(
+                  (n) => `<button type="button" class="chip-btn" data-cc-inst="${n}">${n === 1 ? '1 pago' : `${n}x`}</button>`
+                ).join('')}
+              </div>
+
+              <div class="cc-preview-box" id="tx-cc-preview" aria-live="polite"></div>
+            </div>`
+          : ''
+      }
+
+      ${
+        !isEdit
+          ? `<label class="field field-checkbox" id="tx-save-tpl-wrap" style="padding-top:0;" ${existingTx?.isRecurring && paymentMethod !== 'credit_card' ? '' : 'hidden'}>
               <input type="checkbox" name="saveAsTemplate" id="tx-save-template" />
               <span>Guardar también como plantilla recurrente mensual</span>
             </label>`
@@ -280,16 +367,208 @@ export function openTransactionModal(existingTx = null) {
 
   // Toggle "save as recurring template" option
   const recurringChk = form.querySelector('#tx-is-recurring');
+  const recurringWrap = form.querySelector('#tx-recurring-wrap');
   const saveTplWrap = form.querySelector('#tx-save-tpl-wrap');
   const saveTplChk = form.querySelector('#tx-save-template');
   recurringChk?.addEventListener('change', () => {
     if (!saveTplWrap) return;
-    saveTplWrap.hidden = !recurringChk.checked;
+    saveTplWrap.hidden = !recurringChk.checked || paymentMethod === 'credit_card';
     if (!recurringChk.checked && saveTplChk) saveTplChk.checked = false;
   });
 
-  amountInput.addEventListener('input', updateConversionHint);
-  currencySelect.addEventListener('change', updateConversionHint);
+  // Credit card installment controls
+  const payMethodWrap = form.querySelector('#tx-pay-method-wrap');
+  const ccPanel = form.querySelector('#tx-cc-panel');
+  const cardSelect = form.querySelector('#tx-card-select');
+  const cardInstInput = form.querySelector('#tx-card-installments');
+  const cardFirstMonthSel = form.querySelector('#tx-card-first-month');
+  const ccPreviewEl = form.querySelector('#tx-cc-preview');
+  const dateInput = form.querySelector('#tx-date-input');
+  const submitBtn = form.querySelector('button[type="submit"]');
+
+  const syncCardSelect = (preferredId = '') => {
+    if (!cardSelect) return;
+    const cards = store.getState().creditCards || [];
+    if (!cards.length) {
+      cardSelect.innerHTML = '<option value="">(Creá tu primera tarjeta con + Nueva tarjeta)</option>';
+      selectedCardId = '';
+      return;
+    }
+    selectedCardId = cards.some((c) => c.id === preferredId) ? preferredId : cards[0].id;
+    cardSelect.innerHTML = cards
+      .map(
+        (c) =>
+          `<option value="${escapeHtml(c.id)}" ${c.id === selectedCardId ? 'selected' : ''}>${escapeHtml(c.name)} (${escapeHtml(c.currency)} · lím. ${escapeHtml(formatMoney(c.creditLimit, c.currency, { compact: true }))})</option>`
+      )
+      .join('');
+  };
+
+  const syncFirstBillingOptions = (forceAuto = false) => {
+    if (!cardFirstMonthSel) return;
+    const st = store.getState();
+    const card = (st.creditCards || []).find((c) => c.id === (cardSelect?.value || selectedCardId));
+    const dateVal = dateInput?.value || getTodayISO();
+    const baseMonth = dateVal.slice(0, 7);
+    const autoMonth = computeFirstBillingMonth(dateVal, card?.closingDay ?? 20);
+    const currentVal = cardFirstMonthSel.value;
+    const candidates = [baseMonth, shiftMonth(baseMonth, 1), shiftMonth(baseMonth, 2)];
+    if (!candidates.includes(autoMonth)) candidates.push(autoMonth);
+    const unique = Array.from(new Set(candidates)).sort();
+    const targetVal = forceAuto || !manualFirstMonth || !unique.includes(currentVal) ? autoMonth : currentVal;
+    cardFirstMonthSel.innerHTML = unique
+      .map(
+        (m) =>
+          `<option value="${m}" ${m === targetVal ? 'selected' : ''}>${escapeHtml(formatMonthLabel(m))}${m === autoMonth ? ' (según cierre)' : ''}</option>`
+      )
+      .join('');
+  };
+
+  const updateCCPreview = () => {
+    if (!ccPreviewEl || paymentMethod !== 'credit_card' || currentType !== 'expense') return;
+    const st = store.getState();
+    const evalCards = evaluateCreditCards(st, dateInput?.value?.slice(0, 7) || getTodayISO().slice(0, 7));
+    const card = evalCards.cards.find((c) => c.id === (cardSelect?.value || selectedCardId));
+    if (!card) {
+      ccPreviewEl.innerHTML = '<span class="muted small">Creá una tarjeta con <strong>+ Nueva tarjeta</strong> para calcular tu cuota y cupo disponible.</span>';
+      return;
+    }
+    const amt = Math.max(0, Number(amountInput.value) || 0);
+    const cur = currencySelect.value || card.currency;
+    const amtCardCur = convertAmount(amt, cur, card.currency, st.settings.exchangeRates);
+    const inst = Math.min(60, Math.max(1, Math.round(Number(cardInstInput?.value) || 1)));
+    const instAmt = amt / inst;
+    const availAfter = card.availableLimit - amtCardCur;
+    const isOver = availAfter < 0;
+    const firstLabel = cardFirstMonthSel?.value ? formatMonthLabel(cardFirstMonthSel.value) : '';
+
+    ccPreviewEl.innerHTML = `
+      <div class="cc-preview-grid">
+        <div>
+          <span class="muted small">Cuota mensual</span>
+          <strong class="money" style="display:block;font-size:1.05rem;">${inst}× ${escapeHtml(formatMoney(instAmt, cur))}/mes</strong>
+        </div>
+        <div>
+          <span class="muted small">Cupo disponible tras compra</span>
+          <strong class="money ${isOver ? 'text-neg' : 'text-pos'}" style="display:block;font-size:1.05rem;">${escapeHtml(formatMoney(availAfter, card.currency))}</strong>
+        </div>
+      </div>
+      <div class="small ${isOver ? 'text-neg' : 'muted'}" style="margin-top:6px;">
+        ${
+          isOver
+            ? `¡Atención! Esta compra supera tu cupo disponible actual (${formatMoney(card.availableLimit, card.currency)}).`
+            : `No descuenta caja hoy · Primera cuota en <strong>${escapeHtml(firstLabel)}</strong> (cierre día ${card.closingDay}).`
+        }
+      </div>
+    `;
+  };
+
+  const syncPaymentMethodUI = () => {
+    const isExpense = currentType === 'expense';
+    const isCard = !isEdit && isExpense && paymentMethod === 'credit_card';
+    if (payMethodWrap) payMethodWrap.hidden = !isExpense;
+    if (ccPanel) ccPanel.hidden = !isCard;
+    if (recurringWrap) recurringWrap.hidden = isCard;
+    if (saveTplWrap) saveTplWrap.hidden = isCard || !recurringChk?.checked;
+    if (submitBtn && !isEdit) {
+      submitBtn.textContent = isCard ? 'Registrar compra en cuotas' : 'Guardar movimiento';
+    }
+    if (isCard) {
+      syncCardSelect(selectedCardId);
+      syncFirstBillingOptions();
+      updateCCPreview();
+    }
+  };
+
+  form.querySelectorAll('[data-pay-method]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      paymentMethod = btn.dataset.payMethod;
+      form.querySelectorAll('[data-pay-method]').forEach((b) => b.classList.toggle('active', b === btn));
+      syncPaymentMethodUI();
+    });
+  });
+
+  // Update payment method UI when type changes
+  form.querySelectorAll('[data-tx-type]').forEach((btn) => {
+    btn.addEventListener('click', () => syncPaymentMethodUI());
+  });
+
+  cardSelect?.addEventListener('change', () => {
+    selectedCardId = cardSelect.value;
+    manualFirstMonth = false;
+    const card = (store.getState().creditCards || []).find((c) => c.id === selectedCardId);
+    if (card && !amountInput.value) {
+      currencySelect.value = card.currency;
+      updateConversionHint();
+    }
+    syncFirstBillingOptions(true);
+    updateCCPreview();
+  });
+  cardInstInput?.addEventListener('input', updateCCPreview);
+  cardFirstMonthSel?.addEventListener('change', () => {
+    manualFirstMonth = true;
+    updateCCPreview();
+  });
+  dateInput?.addEventListener('change', () => {
+    syncFirstBillingOptions(false);
+    updateCCPreview();
+  });
+  form.querySelectorAll('[data-cc-inst]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (cardInstInput) cardInstInput.value = chip.dataset.ccInst;
+      updateCCPreview();
+    });
+  });
+
+  // Inline card creator inside modal
+  const inlineCardBox = form.querySelector('#inline-card-creator');
+  form.querySelector('#btn-toggle-inline-card')?.addEventListener('click', () => {
+    if (!inlineCardBox) return;
+    inlineCardBox.hidden = !inlineCardBox.hidden;
+    if (!inlineCardBox.hidden) form.querySelector('#inline-card-name')?.focus();
+  });
+  form.querySelector('#btn-close-inline-card')?.addEventListener('click', () => {
+    if (inlineCardBox) inlineCardBox.hidden = true;
+  });
+  form.querySelector('#btn-save-inline-card')?.addEventListener('click', () => {
+    const name = String(form.querySelector('#inline-card-name')?.value || '').trim();
+    const limit = Number(form.querySelector('#inline-card-limit')?.value) || 0;
+    const cur = form.querySelector('#inline-card-currency')?.value || primary;
+    const closingDay = Number(form.querySelector('#inline-card-closing')?.value) || 20;
+    const dueDay = Number(form.querySelector('#inline-card-due')?.value) || 5;
+    if (!name || limit <= 0) {
+      showToast('Ingresá nombre y límite mayor a 0 para la tarjeta.', 'warning');
+      return;
+    }
+    const created = store.addCreditCard({
+      name,
+      creditLimit: limit,
+      currency: cur,
+      closingDay,
+      dueDay,
+      color: '#0284C7',
+    });
+    if (created) {
+      selectedCardId = created.id;
+      currencySelect.value = created.currency;
+      updateConversionHint();
+      syncCardSelect(created.id);
+      syncFirstBillingOptions(true);
+      updateCCPreview();
+      if (inlineCardBox) inlineCardBox.hidden = true;
+      showToast(`Tarjeta "${created.name}" creada.`);
+    }
+  });
+
+  amountInput.addEventListener('input', () => {
+    updateConversionHint();
+    updateCCPreview();
+  });
+  currencySelect.addEventListener('change', () => {
+    updateConversionHint();
+    updateCCPreview();
+  });
+
+  syncPaymentMethodUI();
 
   dialog.querySelectorAll('[data-close-tx]').forEach((btn) => {
     btn.addEventListener('click', () => dialog.close());
@@ -312,6 +591,37 @@ export function openTransactionModal(existingTx = null) {
 
     if (!payload.amount || payload.amount <= 0 || !payload.description) {
       showToast('Completá monto y descripción válidos.', 'warning');
+      return;
+    }
+
+    if (!isEdit && currentType === 'expense' && paymentMethod === 'credit_card') {
+      const targetCardId = cardSelect?.value || selectedCardId;
+      if (!targetCardId) {
+        showToast('Creá o seleccioná una tarjeta de crédito primero.', 'warning');
+        if (inlineCardBox) inlineCardBox.hidden = false;
+        return;
+      }
+      const installments = Math.min(60, Math.max(1, Math.round(Number(cardInstInput?.value) || 1)));
+      const firstBillingMonth = cardFirstMonthSel?.value || computeFirstBillingMonth(payload.date, 20);
+      const created = store.addCardPurchase({
+        cardId: targetCardId,
+        description: payload.description,
+        totalAmount: payload.amount,
+        currency: payload.currency,
+        categoryId: payload.categoryId,
+        bucket: payload.bucket === 'need' ? 'need' : 'want',
+        date: payload.date,
+        installments,
+        firstBillingMonth,
+        note: payload.note,
+      });
+      if (created) {
+        const card = (store.getState().creditCards || []).find((c) => c.id === targetCardId);
+        showToast(
+          `Compra en ${installments} ${installments === 1 ? 'pago' : 'cuotas'} registrada en ${card?.name || 'tu tarjeta'}.`
+        );
+      }
+      dialog.close();
       return;
     }
 

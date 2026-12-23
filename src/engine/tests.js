@@ -34,6 +34,11 @@ import {
   evaluateCategoryBudgets,
   evaluateRecurringTemplates,
 } from './planningEngine.js';
+import {
+  buildCardInstallmentsProjection,
+  computeFirstBillingMonth,
+  evaluateCreditCards,
+} from './creditCardEngine.js';
 import { answerLocally } from './coach.js';
 
 const tests = [];
@@ -598,6 +603,168 @@ test('Coach local Fase 3 responde sobre presupuestos por categoría y comparativ
 
   const rComp = answerLocally('Comparame este mes con el mes anterior', demo, currentMonth);
   assert(rComp.includes('Comparativa') && rComp.includes('Plantillas recurrentes'), 'Coach responde comparativa y plantillas');
+});
+
+// 23. Credit Cards: programmable limit, installment purchases & available limit
+test('Tarjeta programable calcula cupo usado, disponible y cuota mensual sin tocar caja hoy', () => {
+  const s = createEmptyState('UYU');
+  s.creditCards = [
+    { id: 'c1', name: 'Tarjeta Demo', creditLimit: 50000, currency: 'UYU', closingDay: 20, dueDay: 5, color: '#0284C7' },
+  ];
+  s.cardPurchases = [
+    {
+      id: 'cp1',
+      cardId: 'c1',
+      description: 'Compra A',
+      totalAmount: 3000,
+      currency: 'UYU',
+      categoryId: 'compras',
+      bucket: 'want',
+      date: '2026-12-23',
+      installments: 6,
+      firstBillingMonth: '2027-01',
+      paidMonths: [],
+    },
+    {
+      id: 'cp2',
+      cardId: 'c1',
+      description: 'Compra B',
+      totalAmount: 1800,
+      currency: 'UYU',
+      categoryId: 'compras',
+      bucket: 'want',
+      date: '2026-12-23',
+      installments: 6,
+      firstBillingMonth: '2027-01',
+      paidMonths: [],
+    },
+  ];
+  s.transactions = [
+    { id: 'tx1', date: '2026-12-01', type: 'income', amount: 25000, currency: 'UYU', categoryId: 'salario', bucket: 'income', description: 'Sueldo' },
+  ];
+
+  const decEval = evaluateCreditCards(s, '2026-12');
+  assertClose(decEval.cards[0].usedLimit, 4800, 0.01, 'Cupo usado 3000 + 1800 = 4800');
+  assertClose(decEval.cards[0].availableLimit, 45200, 0.01, 'Cupo disponible 50000 - 4800 = 45200');
+  assertClose(decEval.cards[0].statementThisMonthUnpaid, 0, 0.01, 'No impacta resumen de diciembre');
+
+  const decHealth = computeFinancialHealth(s, '2026-12');
+  assertClose(decHealth.metrics.remainingFreeMoney, 25000, 0.01, 'No descuenta caja hoy en diciembre');
+
+  const janEval = evaluateCreditCards(s, '2027-01');
+  assertClose(janEval.cards[0].statementThisMonthUnpaid, 800, 0.01, 'Cuota combinada enero = 500 + 300 = 800');
+});
+
+// 24. Credit Cards: closing day cutoff & year rollover
+test('computeFirstBillingMonth asigna mismo mes hasta el cierre y mes siguiente después (dic -> ene)', () => {
+  assert(computeFirstBillingMonth('2026-12-20', 20) === '2026-12', 'Día igual al cierre entra en el mismo mes');
+  assert(computeFirstBillingMonth('2026-12-21', 20) === '2027-01', 'Día posterior al cierre pasa a enero siguiente');
+  assert(computeFirstBillingMonth('2026-05-10', 15) === '2026-05', 'Antes del cierre entra en el mismo mes');
+});
+
+// 25. Credit Cards: paying statement frees limit without double-counting free money
+test('Pagar resumen de tarjeta libera el cupo y mantiene remainingFreeMoney constante sin doble conteo', () => {
+  const s = createEmptyState('USD');
+  s.creditCards = [
+    { id: 'c1', name: 'Visa', creditLimit: 2000, currency: 'USD', closingDay: 20, dueDay: 5 },
+  ];
+  s.cardPurchases = [
+    {
+      id: 'cp1',
+      cardId: 'c1',
+      description: 'Monitor',
+      totalAmount: 600,
+      currency: 'USD',
+      categoryId: 'compras',
+      bucket: 'want',
+      date: '2026-12-05',
+      installments: 6,
+      firstBillingMonth: '2026-12',
+      paidMonths: [],
+    },
+  ];
+  s.transactions = [
+    { id: 'inc1', date: '2026-12-01', type: 'income', amount: 1500, currency: 'USD', categoryId: 'salario', bucket: 'income', description: 'Sueldo' },
+  ];
+  s.debts = [
+    { id: 'd1', name: 'Préstamo', balance: 1000, originalBalance: 1000, apr: 20, minimumPayment: 100, currency: 'USD' },
+  ];
+
+  const beforeHealth = computeFinancialHealth(s, '2026-12');
+  assertClose(beforeHealth.metrics.unpaidCardStatement, 100, 0.01, 'Reserva cuota impaga $100');
+  assertClose(beforeHealth.metrics.remainingFreeMoney, 1300, 0.01, 'Libre = 1500 - 100 deuda - 100 tarjeta');
+
+  // Simulate paying December statement
+  s.cardPurchases[0].paidMonths = ['2026-12'];
+  s.transactions.push({
+    id: 'pay1',
+    date: '2026-12-18',
+    type: 'expense',
+    amount: 100,
+    currency: 'USD',
+    categoryId: 'deuda',
+    bucket: 'need',
+    description: 'Pago resumen Visa (2026-12)',
+    isCardPayment: true,
+  });
+
+  const afterEval = evaluateCreditCards(s, '2026-12');
+  assertClose(afterEval.cards[0].usedLimit, 500, 0.01, 'Cupo usado baja de 600 a 500');
+  assertClose(afterEval.cards[0].availableLimit, 1500, 0.01, 'Cupo disponible sube a 1500');
+  assertClose(afterEval.cards[0].statementThisMonthUnpaid, 0, 0.01, 'Resumen pendiente pasa a 0');
+
+  const afterHealth = computeFinancialHealth(s, '2026-12');
+  assertClose(afterHealth.metrics.remainingFreeMoney, 1300, 0.01, 'Sin doble conteo ni impacto falso en deuda bancaria');
+});
+
+// 26. Credit Cards: 6-month installment projection
+test('Proyección de cuotas de tarjeta a 6 meses libera el monto mensual al finalizar la última cuota', () => {
+  const s = createEmptyState('USD');
+  s.creditCards = [
+    { id: 'c1', name: 'Visa', creditLimit: 3000, currency: 'USD', closingDay: 20, dueDay: 5 },
+  ];
+  s.cardPurchases = [
+    {
+      id: 'cp1',
+      cardId: 'c1',
+      description: 'Zapatillas',
+      totalAmount: 200,
+      currency: 'USD',
+      categoryId: 'compras',
+      bucket: 'want',
+      date: '2026-12-01',
+      installments: 2,
+      firstBillingMonth: '2026-12',
+      paidMonths: [],
+    },
+    {
+      id: 'cp2',
+      cardId: 'c1',
+      description: 'Notebook',
+      totalAmount: 600,
+      currency: 'USD',
+      categoryId: 'compras',
+      bucket: 'want',
+      date: '2026-12-01',
+      installments: 6,
+      firstBillingMonth: '2026-12',
+      paidMonths: [],
+    },
+  ];
+  const proj = buildCardInstallmentsProjection(s, '2026-12', 6);
+  assert(proj.months.length === 6, 'Proyecta 6 meses');
+  assertClose(proj.months[0].totalPrimary, 200, 0.01, 'Mes 1: 100 + 100 = 200');
+  assertClose(proj.months[1].totalPrimary, 200, 0.01, 'Mes 2: 100 + 100 = 200');
+  assert(proj.months[1].endingPurchases.some((e) => e.id === 'cp1'), 'Marca fin de Zapatillas en mes 2');
+  assertClose(proj.months[2].totalPrimary, 100, 0.01, 'Mes 3 libera $100/mes');
+});
+
+// 27. Coach credit card intent
+test('Coach local responde con cupo usado, disponible y resumen de tarjetas de crédito', () => {
+  const demo = createDemoState();
+  const currentMonth = getTodayISO().slice(0, 7);
+  const reply = answerLocally('¿Cuánto cupo disponible tengo en mis tarjetas de crédito?', demo, currentMonth);
+  assert(reply.includes('tarjetas de crédito') && reply.includes('Disponible') && reply.includes('Visa Crédito'), 'Coach reporta cupo y disponible');
 });
 
 export async function runAllTests() {

@@ -583,6 +583,52 @@ export function createDemoState() {
       'icloud+ y almacenamiento': 'review',
     },
     debtExtraMonthly: 120,
+    creditCards: [
+      {
+        id: 'card_demo_visa',
+        name: 'Visa Crédito',
+        creditLimit: 2500,
+        currency: 'USD',
+        closingDay: 20,
+        dueDay: 5,
+        color: '#0284C7',
+        note: 'Tarjeta principal de ejemplo',
+      },
+    ],
+    cardPurchases: [
+      {
+        id: 'cp_demo_1',
+        cardId: 'card_demo_visa',
+        description: 'Electrodoméstico cocina',
+        totalAmount: 480,
+        currency: 'USD',
+        categoryId: 'compras',
+        bucket: 'want',
+        date: buildDate(shiftMonth(currentMonth, -3), 10),
+        installments: 12,
+        firstBillingMonth: shiftMonth(currentMonth, -3),
+        paidMonths: [
+          shiftMonth(currentMonth, -3),
+          shiftMonth(currentMonth, -2),
+          shiftMonth(currentMonth, -1),
+        ],
+        note: '12 cuotas sin recargo',
+      },
+      {
+        id: 'cp_demo_2',
+        cardId: 'card_demo_visa',
+        description: 'Indumentaria temporada',
+        totalAmount: 300,
+        currency: 'USD',
+        categoryId: 'compras',
+        bucket: 'want',
+        date: buildDate(currentMonth, Math.min(25, todayDay)),
+        installments: 6,
+        firstBillingMonth: shiftMonth(currentMonth, 1),
+        paidMonths: [],
+        note: 'Primera cuota el próximo resumen',
+      },
+    ],
   };
 }
 
@@ -628,5 +674,7 @@ export function createEmptyState(primaryCurrency = 'USD') {
     weeklyCheckIns: [],
     subscriptionFlags: {},
     debtExtraMonthly: 50,
+    creditCards: [],
+    cardPurchases: [],
   };
 }

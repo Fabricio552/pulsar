@@ -24,6 +24,7 @@ const ROUTES = {
   movimientos: renderTransactionsView,
   metas: renderGoalsDebtsView,
   deudas: renderGoalsDebtsView,
+  tarjetas: renderGoalsDebtsView,
   coach: renderHabitsCoachView,
   pausa: renderHabitsCoachView,
   checkin: renderHabitsCoachView,
@@ -33,6 +34,7 @@ const ROUTES = {
 
 const ROUTE_NAV_MAP = {
   deudas: 'metas',
+  tarjetas: 'metas',
   pausa: 'coach',
   checkin: 'coach',
   habitos: 'coach',
@@ -106,6 +108,7 @@ function renderActiveView() {
   let initialSubTab = null;
   if (routeChanged) {
     if (route === 'deudas') initialSubTab = 'debts';
+    else if (route === 'tarjetas') initialSubTab = 'cards';
     else if (route === 'pausa') initialSubTab = 'daily';
     else if (route === 'checkin') initialSubTab = 'checkin';
     else if (route === 'habitos') initialSubTab = 'challenges';
