@@ -4,6 +4,7 @@
 
 import { convertAmount, DEFAULT_EXCHANGE_RATES, getTodayISO } from './currencies.js';
 import { createDemoState, createEmptyState } from './seedData.js';
+import { normalizeCustomCategory, setCustomCategories } from './categories.js';
 
 const DB_NAME = 'PulsoFinancieroDB';
 const DB_VERSION = 1;
@@ -168,27 +169,103 @@ function normalizeChallenge(c) {
   };
 }
 
+function normalizeCategoryBudgets(raw, defaultCurrency = 'USD') {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const [catId, cfg] of Object.entries(raw)) {
+    const limit = Number(cfg?.limit);
+    if (!catId || !Number.isFinite(limit) || limit <= 0) continue;
+    out[catId] = {
+      limit,
+      currency: cfg?.currency || defaultCurrency,
+    };
+  }
+  return out;
+}
+
+function normalizeRecurringTemplate(tpl, defaultCurrency = 'USD') {
+  const validTypes = ['expense', 'income', 'saving'];
+  const type = validTypes.includes(tpl?.type) ? tpl.type : 'expense';
+  let bucket = tpl?.bucket;
+  if (type === 'income') bucket = 'income';
+  else if (type === 'saving') bucket = 'saving';
+  else bucket = bucket === 'need' ? 'need' : 'want';
+
+  const rawDay = Math.round(Number(tpl?.dayOfMonth));
+  const dayOfMonth = Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31 ? rawDay : 1;
+  const appliedMonths = Array.isArray(tpl?.appliedMonths)
+    ? Array.from(new Set(tpl.appliedMonths.filter((m) => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m))))
+    : [];
+
+  return {
+    id: tpl?.id || generateId('tpl'),
+    description: String(tpl?.description || 'Movimiento recurrente').trim().slice(0, 100),
+    type,
+    amount: Math.max(0, Math.abs(Number(tpl?.amount) || 0)),
+    currency: tpl?.currency || defaultCurrency,
+    categoryId: tpl?.categoryId || (type === 'income' ? 'salario' : type === 'saving' ? 'ahorro_metas' : 'otros_gastos'),
+    bucket,
+    dayOfMonth,
+    active: tpl?.active !== false,
+    note: String(tpl?.note || '').trim().slice(0, 140),
+    appliedMonths,
+  };
+}
+
+function buildClampedDate(monthKey, dayOfMonth) {
+  const [y, m] = String(monthKey || getTodayISO().slice(0, 7)).split('-').map(Number);
+  const maxDay = new Date(y, m, 0).getDate();
+  const clamped = Math.min(Math.max(1, Math.round(Number(dayOfMonth) || 1)), maxDay);
+  return `${y}-${String(m).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`;
+}
+
 function normalizeState(raw) {
   const base = createEmptyState(raw?.settings?.primaryCurrency || 'USD');
   const validFocus = ['auto', 'debt', 'general'];
   const rawFocus = raw?.settings?.dashboardFocus;
   const rawPayday = Math.round(Number(raw?.settings?.paydayDay));
   const paydayDay = Number.isInteger(rawPayday) && rawPayday >= 1 && rawPayday <= 31 ? rawPayday : 1;
+  const rawLastBackup = raw?.settings?.lastBackupAt;
+  const lastBackupAt =
+    typeof rawLastBackup === 'string' && !Number.isNaN(Date.parse(rawLastBackup))
+      ? new Date(rawLastBackup).toISOString()
+      : null;
+  const rawReminderDays = raw?.settings?.backupReminderDays;
+  const parsedReminderDays =
+    rawReminderDays === undefined || rawReminderDays === null || rawReminderDays === ''
+      ? 14
+      : Math.round(Number(rawReminderDays));
+  const backupReminderDays =
+    Number.isInteger(parsedReminderDays) && parsedReminderDays >= 0 && parsedReminderDays <= 180
+      ? parsedReminderDays
+      : 14;
+
   const mergedSettings = {
     ...base.settings,
     ...(raw?.settings || {}),
     dashboardFocus: validFocus.includes(rawFocus) ? rawFocus : 'auto',
     paydayDay,
+    lastBackupAt,
+    backupReminderDays,
     exchangeRates: {
       ...DEFAULT_EXCHANGE_RATES,
       ...(raw?.settings?.exchangeRates || {}),
     },
   };
   const primary = mergedSettings.primaryCurrency || 'USD';
+  const customCategories = Array.isArray(raw?.customCategories)
+    ? raw.customCategories.map(normalizeCustomCategory)
+    : [];
+
   return {
     ...base,
     ...raw,
     settings: mergedSettings,
+    customCategories,
+    categoryBudgets: normalizeCategoryBudgets(raw?.categoryBudgets, primary),
+    recurringTemplates: Array.isArray(raw?.recurringTemplates)
+      ? raw.recurringTemplates.map((t) => normalizeRecurringTemplate(t, primary)).filter((t) => t.amount > 0)
+      : [],
     transactions: Array.isArray(raw?.transactions) ? raw.transactions : [],
     goals: Array.isArray(raw?.goals) ? raw.goals : base.goals,
     debts: Array.isArray(raw?.debts) ? raw.debts.map((d) => normalizeDebt(d, primary)) : [],
@@ -224,6 +301,7 @@ class Store {
       this._state = createDemoState();
       await this._persist();
     }
+    setCustomCategories(this._state.customCategories);
     this._notify();
     return this._state;
   }
@@ -231,6 +309,7 @@ class Store {
   getState() {
     if (!this._state) {
       this._state = createDemoState();
+      setCustomCategories(this._state.customCategories);
     }
     return this._state;
   }
@@ -263,6 +342,7 @@ class Store {
     const current = this.getState();
     const next = typeof updater === 'function' ? updater(current) : updater;
     this._state = normalizeState(next);
+    setCustomCategories(this._state.customCategories);
     this._notify();
     void this._persist();
   }
@@ -925,6 +1005,186 @@ class Store {
         [merchantKey]: status,
       },
     }));
+  }
+
+  // --- Phase 3: Custom Categories ---
+  addCustomCategory(data) {
+    const item = normalizeCustomCategory({ ...data, id: data?.id || undefined });
+    const existingIds = new Set((this.getState().customCategories || []).map((c) => c.id));
+    let finalId = item.id;
+    while (existingIds.has(finalId)) {
+      finalId = `custom_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    const created = { ...item, id: finalId };
+    this.setState((prev) => ({
+      ...prev,
+      customCategories: [...(prev.customCategories || []), created],
+    }));
+    return created;
+  }
+
+  updateCustomCategory(id, patch) {
+    this.setState((prev) => ({
+      ...prev,
+      customCategories: (prev.customCategories || []).map((c) =>
+        c.id === id ? normalizeCustomCategory({ ...c, ...patch, id }) : c
+      ),
+    }));
+  }
+
+  deleteCustomCategory(id) {
+    const fallbackFor = (type) =>
+      type === 'income' ? 'otros_ingresos' : type === 'saving' ? 'ahorro_metas' : 'otros_gastos';
+    const fallbackBucket = (type) =>
+      type === 'income' ? 'income' : type === 'saving' ? 'saving' : 'want';
+
+    this.setState((prev) => {
+      const nextBudgets = { ...(prev.categoryBudgets || {}) };
+      delete nextBudgets[id];
+      return {
+        ...prev,
+        customCategories: (prev.customCategories || []).filter((c) => c.id !== id),
+        categoryBudgets: nextBudgets,
+        transactions: (prev.transactions || []).map((tx) =>
+          tx.categoryId === id
+            ? { ...tx, categoryId: fallbackFor(tx.type), bucket: tx.type === 'expense' ? tx.bucket || fallbackBucket(tx.type) : fallbackBucket(tx.type) }
+            : tx
+        ),
+        recurringTemplates: (prev.recurringTemplates || []).map((tpl) =>
+          tpl.categoryId === id
+            ? { ...tpl, categoryId: fallbackFor(tpl.type), bucket: tpl.type === 'expense' ? tpl.bucket || fallbackBucket(tpl.type) : fallbackBucket(tpl.type) }
+            : tpl
+        ),
+      };
+    });
+  }
+
+  // --- Phase 3: Category Budgets ---
+  setCategoryBudget(categoryId, limit, currency) {
+    const cleanLimit = Number(limit);
+    if (!categoryId || !Number.isFinite(cleanLimit) || cleanLimit <= 0) return;
+    const primary = this.getState().settings.primaryCurrency || 'USD';
+    this.setState((prev) => ({
+      ...prev,
+      categoryBudgets: {
+        ...(prev.categoryBudgets || {}),
+        [categoryId]: {
+          limit: cleanLimit,
+          currency: currency || primary,
+        },
+      },
+    }));
+  }
+
+  deleteCategoryBudget(categoryId) {
+    this.setState((prev) => {
+      const next = { ...(prev.categoryBudgets || {}) };
+      delete next[categoryId];
+      return { ...prev, categoryBudgets: next };
+    });
+  }
+
+  // --- Phase 3: Recurring Templates ---
+  addRecurringTemplate(tpl) {
+    const primary = this.getState().settings.primaryCurrency || 'USD';
+    const item = normalizeRecurringTemplate({ ...tpl, id: generateId('tpl') }, primary);
+    if (!item.description || item.amount <= 0) return null;
+    this.setState((prev) => ({
+      ...prev,
+      recurringTemplates: [...(prev.recurringTemplates || []), item],
+    }));
+    return item;
+  }
+
+  updateRecurringTemplate(id, patch) {
+    const primary = this.getState().settings.primaryCurrency || 'USD';
+    this.setState((prev) => ({
+      ...prev,
+      recurringTemplates: (prev.recurringTemplates || []).map((t) =>
+        t.id === id ? normalizeRecurringTemplate({ ...t, ...patch, id }, primary) : t
+      ),
+    }));
+  }
+
+  deleteRecurringTemplate(id) {
+    this.setState((prev) => ({
+      ...prev,
+      recurringTemplates: (prev.recurringTemplates || []).filter((t) => t.id !== id),
+    }));
+  }
+
+  applyRecurringTemplate(id, monthKey) {
+    const targetMonth = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? monthKey : getTodayISO().slice(0, 7);
+    const tpl = (this.getState().recurringTemplates || []).find((t) => t.id === id);
+    if (!tpl || tpl.amount <= 0) return { ok: false, reason: 'not_found' };
+    if ((tpl.appliedMonths || []).includes(targetMonth)) {
+      return { ok: false, reason: 'already_applied' };
+    }
+    const txItem = {
+      id: generateId('tx'),
+      date: buildClampedDate(targetMonth, tpl.dayOfMonth),
+      type: tpl.type,
+      amount: Math.abs(Number(tpl.amount) || 0),
+      currency: tpl.currency,
+      categoryId: tpl.categoryId,
+      bucket: tpl.bucket,
+      description: tpl.description,
+      isRecurring: true,
+      note: tpl.note || 'Cargado desde plantilla recurrente',
+    };
+    this.setState((prev) => ({
+      ...prev,
+      transactions: [txItem, ...(prev.transactions || [])],
+      recurringTemplates: (prev.recurringTemplates || []).map((t) =>
+        t.id === id
+          ? { ...t, appliedMonths: Array.from(new Set([...(t.appliedMonths || []), targetMonth])) }
+          : t
+      ),
+    }));
+    return { ok: true, transaction: txItem };
+  }
+
+  applyAllPendingRecurring(monthKey, pendingIds = null) {
+    const targetMonth = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? monthKey : getTodayISO().slice(0, 7);
+    const state = this.getState();
+    const idFilter = Array.isArray(pendingIds) ? new Set(pendingIds) : null;
+    const toApply = (state.recurringTemplates || []).filter(
+      (t) =>
+        t.active !== false &&
+        t.amount > 0 &&
+        !(t.appliedMonths || []).includes(targetMonth) &&
+        (!idFilter || idFilter.has(t.id))
+    );
+    if (!toApply.length) return 0;
+
+    const newTxs = toApply.map((tpl) => ({
+      id: generateId('tx'),
+      date: buildClampedDate(targetMonth, tpl.dayOfMonth),
+      type: tpl.type,
+      amount: Math.abs(Number(tpl.amount) || 0),
+      currency: tpl.currency,
+      categoryId: tpl.categoryId,
+      bucket: tpl.bucket,
+      description: tpl.description,
+      isRecurring: true,
+      note: tpl.note || 'Cargado desde plantilla recurrente',
+    }));
+    const appliedSet = new Set(toApply.map((t) => t.id));
+
+    this.setState((prev) => ({
+      ...prev,
+      transactions: [...newTxs, ...(prev.transactions || [])],
+      recurringTemplates: (prev.recurringTemplates || []).map((t) =>
+        appliedSet.has(t.id)
+          ? { ...t, appliedMonths: Array.from(new Set([...(t.appliedMonths || []), targetMonth])) }
+          : t
+      ),
+    }));
+    return newTxs.length;
+  }
+
+  recordBackupExport() {
+    this.updateSettings({ lastBackupAt: new Date().toISOString() });
   }
 
   // --- Settings & Backup ---

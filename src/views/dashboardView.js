@@ -11,6 +11,12 @@ import {
   computeDailyFreeBudget,
 } from '../engine/habitsEngine.js';
 import {
+  computeMonthComparison,
+  evaluateBackupStatus,
+  evaluateCategoryBudgets,
+} from '../engine/planningEngine.js';
+import {
+  bindInteractiveCharts,
   renderCashflowChart,
   renderCategoryDonut,
   renderRule503020Bar,
@@ -38,6 +44,65 @@ export function renderDashboardView(container, state, ctx) {
   const isDebtFocus = focusSetting === 'debt' || (focusSetting === 'auto' && debtPlan.activeCount > 0);
   const daily = computeDailyFreeBudget(state, ctx.selectedMonthKey);
   const weekly = buildWeeklyCheckInSummary(state, ctx.selectedMonthKey);
+  const budgets = evaluateCategoryBudgets(state, ctx.selectedMonthKey);
+  const comparison = computeMonthComparison(state, ctx.selectedMonthKey);
+  const backupStatus = evaluateBackupStatus(state);
+
+  const backupBannerHTML = backupStatus.shouldRemind
+    ? `
+      <div class="backup-banner" role="region" aria-label="Recordatorio de respaldo local">
+        <span>
+          ${icon('lock', 15)} <strong>Recordatorio de respaldo:</strong> ${escapeHtml(backupStatus.statusLabel)}. Como tus datos viven 100% en este dispositivo, exportá una copia JSON para no perderlos.
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-dash-backup-now">
+          ${icon('download', 14)} Exportar respaldo ahora
+        </button>
+      </div>
+    `
+    : '';
+
+  const renderCompCard = (label, metric) => {
+    const sign = metric.delta > 0 ? '+' : '';
+    const pctText =
+      metric.deltaPct === null
+        ? 'nuevo'
+        : `${sign}${Math.round(metric.deltaPct)}%`;
+    const badgeCls =
+      metric.isPositiveChange === true
+        ? 'badge-ok'
+        : metric.isPositiveChange === false
+          ? 'badge-warn'
+          : '';
+    return `
+      <div class="kpi-card comp-card">
+        <div class="kpi-label">${escapeHtml(label)}</div>
+        <div class="kpi-value money" style="font-size:1.18rem;">${escapeHtml(formatMoney(metric.current, p))}</div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;">
+          ${
+            comparison.hasPrevData
+              ? `<span class="badge ${badgeCls} num" style="padding:1px 7px;font-size:0.72rem;">${escapeHtml(pctText)}</span>
+                 <span class="muted small money">${sign}${escapeHtml(formatMoney(metric.delta, p, { compact: true }))}</span>`
+              : `<span class="muted small">Sin mes previo</span>`
+          }
+        </div>
+      </div>
+    `;
+  };
+
+  const comparisonHTML = `
+    <section class="card" style="margin-bottom:18px;" aria-label="Comparativa mensual">
+      <div class="card-head" style="margin-bottom:10px;">
+        <h2 class="card-title">${icon('trendingUp', 17)} Comparativa vs. ${escapeHtml(formatMonthLabel(comparison.prevMonthKey))}</h2>
+        <span class="badge">${escapeHtml(formatMonthLabel(comparison.currentMonthKey))}</span>
+      </div>
+      <div class="comparison-grid">
+        ${renderCompCard('Ingresos', comparison.income)}
+        ${renderCompCard('Gastos', comparison.expenses)}
+        ${renderCompCard('Flujo neto', comparison.net)}
+        ${renderCompCard('Gastos hormiga', comparison.antExpenses)}
+      </div>
+    </section>
+  `;
 
   const dailyBadgeClass =
     daily.status === 'over'
@@ -287,6 +352,7 @@ export function renderDashboardView(container, state, ctx) {
 
   container.innerHTML = `
     ${demoBanner}
+    ${backupBannerHTML}
 
     <header class="page-header">
       <div>
@@ -331,6 +397,8 @@ export function renderDashboardView(container, state, ctx) {
 
     ${habitPulseRowHTML}
 
+    ${comparisonHTML}
+
     <section class="card hero-health">
       <div>
         ${renderScoreGauge(health.score, health.tier)}
@@ -371,10 +439,12 @@ export function renderDashboardView(container, state, ctx) {
         <div class="card-head">
           <h2 class="card-title">Gastos por categoría</h2>
         </div>
-        ${renderCategoryDonut(health.categoryBreakdown, p)}
+        ${renderCategoryDonut(health.categoryBreakdown, p, budgets.byCategoryId)}
       </div>
     </section>
   `;
+
+  bindInteractiveCharts(container);
 
   container.querySelector('#dash-prev-month')?.addEventListener('click', () => {
     ctx.setSelectedMonth(shiftMonth(ctx.selectedMonthKey, -1));
@@ -393,6 +463,19 @@ export function renderDashboardView(container, state, ctx) {
     btn.addEventListener('click', () => {
       store.updateSettings({ dashboardFocus: btn.dataset.dashFocus });
     });
+  });
+  container.querySelector('#btn-dash-backup-now')?.addEventListener('click', () => {
+    const blob = new Blob([store.exportBackupJSON()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pulsar-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    store.recordBackupExport();
+    showToast('Respaldo JSON descargado.');
   });
   container.querySelector('#btn-start-real-data')?.addEventListener('click', async () => {
     const ok = await confirmDialog({

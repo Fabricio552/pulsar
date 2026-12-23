@@ -3,6 +3,7 @@
  */
 
 import { getTodayISO } from './state/currencies.js';
+import { setCustomCategories } from './state/categories.js';
 import { store } from './state/store.js';
 import { openTransactionModal } from './components/transactionModal.js';
 import {
@@ -130,6 +131,7 @@ async function bootstrap() {
       const raw = localStorage.getItem('pulsar_state_v1') || localStorage.getItem('pulso_state_v1');
       if (raw) {
         store._state = JSON.parse(raw);
+        setCustomCategories(store._state?.customCategories || []);
       }
     } catch {
       // ignore localStorage read errors

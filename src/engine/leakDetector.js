@@ -39,7 +39,7 @@ export function detectFinancialLeaks(state, selectedMonthKey) {
   const merchantGroups = new Map();
 
   for (const tx of monthExpenses) {
-    const cat = getCategoryById(tx.categoryId);
+    const cat = getCategoryById(tx.categoryId, state?.customCategories);
     const amountPrimary = convertAmount(tx.amount, tx.currency, primary, rates);
     const isSmall = amountPrimary > 0 && amountPrimary <= thresholdPrimary;
     const isWantOrAntCat = Boolean(cat.isAntCandidate) || tx.bucket === 'want';
@@ -77,7 +77,7 @@ export function detectFinancialLeaks(state, selectedMonthKey) {
   const byMerchant = new Map();
   for (const tx of transactions) {
     if (tx.type !== 'expense') continue;
-    const cat = getCategoryById(tx.categoryId);
+    const cat = getCategoryById(tx.categoryId, state?.customCategories);
     const isSubCandidate =
       tx.isRecurring || cat.id === 'suscripciones' || cat.bucket === 'want';
     if (!isSubCandidate) continue;

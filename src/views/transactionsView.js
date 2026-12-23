@@ -15,8 +15,18 @@ import {
   getMonthKey,
   shiftMonth,
 } from '../state/currencies.js';
-import { BUCKET_LABELS, CATEGORIES, getCategoryById, normalizeText } from '../state/categories.js';
+import {
+  BUCKET_LABELS,
+  getAllCategories,
+  getCategoriesByType,
+  getCategoryById,
+  normalizeText,
+} from '../state/categories.js';
 import { detectFinancialLeaks } from '../engine/leakDetector.js';
+import {
+  evaluateCategoryBudgets,
+  evaluateRecurringTemplates,
+} from '../engine/planningEngine.js';
 import { store } from '../state/store.js';
 import { openTransactionModal } from '../components/transactionModal.js';
 import { openCSVImportModal } from '../components/csvImportModal.js';
@@ -33,7 +43,12 @@ const filters = {
 export function renderTransactionsView(container, state, ctx) {
   const primary = state.settings.primaryCurrency;
   const rates = state.settings.exchangeRates;
+  const customCats = state.customCategories;
+  const allCats = getAllCategories(customCats);
+  const expenseCats = getCategoriesByType('expense', customCats);
   const leaks = detectFinancialLeaks(state, ctx.selectedMonthKey);
+  const budgets = evaluateCategoryBudgets(state, ctx.selectedMonthKey);
+  const recurring = evaluateRecurringTemplates(state, ctx.selectedMonthKey);
 
   const monthTxs = state.transactions
     .filter((t) => getMonthKey(t.date) === ctx.selectedMonthKey)
@@ -71,7 +86,7 @@ export function renderTransactionsView(container, state, ctx) {
 
     tbody.innerHTML = rows
       .map((tx) => {
-        const cat = getCategoryById(tx.categoryId);
+        const cat = getCategoryById(tx.categoryId, customCats);
         const amountPrimary = convertAmount(tx.amount, tx.currency, primary, rates);
         const isForeign = tx.currency !== primary;
         const sign = tx.type === 'income' ? '+' : tx.type === 'saving' ? '' : '-';
@@ -166,9 +181,78 @@ export function renderTransactionsView(container, state, ctx) {
         .join('')
     : '<li class="muted small">No se detectaron suscripciones recurrentes todavía.</li>';
 
-  const catOptions = CATEGORIES.map(
-    (c) => `<option value="${c.id}" ${filters.categoryId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
-  ).join('');
+  const catOptions = allCats
+    .map(
+      (c) => `<option value="${escapeHtml(c.id)}" ${filters.categoryId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}${c.isCustom ? ' ★' : ''}</option>`
+    )
+    .join('');
+
+  const expenseCatOptions = expenseCats
+    .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.isCustom ? ' ★' : ''}</option>`)
+    .join('');
+
+  const budgetRowsHTML = budgets.items.length
+    ? budgets.items
+        .map((b) => {
+          const fillCls = b.status === 'over' ? 'fill-danger' : b.status === 'warn' ? 'fill-warn' : '';
+          const badgeCls = b.status === 'over' ? 'badge-danger' : b.status === 'warn' ? 'badge-warn' : 'badge-ok';
+          const badgeTxt = b.status === 'over' ? `${Math.round(b.pct)}% · Superado` : b.status === 'warn' ? `${Math.round(b.pct)}% · Alerta` : `${Math.round(b.pct)}%`;
+          return `
+            <div class="budget-item">
+              <div class="budget-item-head">
+                <span class="cat-chip" style="--cat-color:${escapeHtml(b.color)}">${escapeHtml(b.name)}</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="badge ${badgeCls} num" style="padding:1px 7px;font-size:0.72rem;">${badgeTxt}</span>
+                  <button type="button" class="icon-btn" data-del-budget="${escapeHtml(b.categoryId)}" aria-label="Eliminar presupuesto de ${escapeHtml(b.name)}">${icon('trash', 14)}</button>
+                </div>
+              </div>
+              <div class="progress-track mini-progress">
+                <div class="progress-fill ${fillCls}" style="width:${Math.min(100, Math.round(b.pct))}%"></div>
+              </div>
+              <div class="muted small money" style="display:flex;justify-content:space-between;">
+                <span>${escapeHtml(formatMoney(b.spentPrimary, primary))} / ${escapeHtml(formatMoney(b.limitPrimary, primary))}</span>
+                <span>${b.remainingPrimary >= 0 ? `Queda ${escapeHtml(formatMoney(b.remainingPrimary, primary))}` : `Exceso ${escapeHtml(formatMoney(Math.abs(b.remainingPrimary), primary))}`}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('')
+    : '<p class="muted small" style="margin:6px 0 0;">Definí topes mensuales por categoría para recibir alertas al 80% y 100%.</p>';
+
+  const renderTemplateRow = (tpl, isPending) => {
+    const sign = tpl.type === 'income' ? '+' : tpl.type === 'saving' ? '' : '-';
+    const amtCls = tpl.type === 'income' ? 'text-pos' : tpl.type === 'saving' ? '' : 'text-neg';
+    return `
+      <li class="leak-item recurring-item">
+        <div style="min-width:0;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>${escapeHtml(tpl.description)}</strong>
+            <span class="muted small num">Día ${tpl.dayOfMonth}</span>
+          </div>
+          <div class="muted small">
+            <span class="cat-chip" style="--cat-color:${escapeHtml(tpl.categoryColor)};padding:1px 7px;font-size:0.72rem;">${escapeHtml(tpl.categoryName)}</span>
+            <span class="money ${amtCls}" style="font-weight:600;margin-left:4px;">${sign}${escapeHtml(formatMoney(tpl.amount, tpl.currency))}</span>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          ${
+            isPending
+              ? `<button type="button" class="btn btn-primary btn-sm" data-apply-tpl="${escapeHtml(tpl.id)}">Cargar</button>`
+              : `<span class="badge badge-ok" style="padding:2px 8px;font-size:0.72rem;">Cargado ✓</span>`
+          }
+          <button type="button" class="icon-btn" data-del-tpl="${escapeHtml(tpl.id)}" aria-label="Eliminar plantilla ${escapeHtml(tpl.description)}">${icon('trash', 14)}</button>
+        </div>
+      </li>
+    `;
+  };
+
+  const recurringListHTML =
+    recurring.pending.length || recurring.applied.length
+      ? `<ul class="leak-list" style="margin-top:8px;">
+          ${recurring.pending.map((t) => renderTemplateRow(t, true)).join('')}
+          ${recurring.applied.map((t) => renderTemplateRow(t, false)).join('')}
+        </ul>`
+      : '<p class="muted small" style="margin:6px 0 0;">Todavía no creaste plantillas recurrentes (sueldo, alquiler, suscripciones).</p>';
 
   const curOptions = CURRENCIES.map(
     (c) => `<option value="${c.code}" ${filters.currency === c.code ? 'selected' : ''}>${c.code}</option>`
@@ -220,6 +304,62 @@ export function renderTransactionsView(container, state, ctx) {
           }
         </p>
         <ul class="leak-list">${subsHTML}</ul>
+      </div>
+    </section>
+
+    <section class="grid-2" aria-label="Presupuestos y plantillas recurrentes">
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">${icon('sliders', 17)} Presupuestos del mes</h2>
+          ${
+            budgets.overCount > 0
+              ? `<span class="badge badge-danger">${budgets.overCount} superado${budgets.overCount === 1 ? '' : 's'}</span>`
+              : budgets.warnCount > 0
+                ? `<span class="badge badge-warn">${budgets.warnCount} alerta ≥80%</span>`
+                : `<span class="badge badge-ok">${budgets.items.length} activo${budgets.items.length === 1 ? '' : 's'}</span>`
+          }
+        </div>
+        <div class="budget-list">${budgetRowsHTML}</div>
+        <form id="budget-add-form" class="budget-form">
+          <select name="categoryId" aria-label="Categoría del presupuesto">${expenseCatOptions}</select>
+          <input type="number" name="limit" min="1" step="0.01" class="money" placeholder="Tope mensual" required />
+          <select name="currency" aria-label="Moneda">${curOptions}</select>
+          <button type="submit" class="btn btn-secondary btn-sm">Guardar tope</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">${icon('calendar', 17)} Plantillas recurrentes</h2>
+          ${
+            recurring.pendingCount > 0
+              ? `<button type="button" class="btn btn-primary btn-sm" id="btn-apply-all-tpl">Aplicar pendientes (${recurring.pendingCount})</button>`
+              : `<span class="badge badge-ok">Al día</span>`
+          }
+        </div>
+        ${recurringListHTML}
+        <details class="tpl-details">
+          <summary class="btn btn-ghost btn-sm" style="margin-top:10px;display:inline-flex;">${icon('plus', 14)} Nueva plantilla recurrente</summary>
+          <form id="tpl-add-form" class="tpl-form">
+            <input type="text" name="description" maxlength="100" placeholder="Ej. Alquiler, Internet, Sueldo..." required />
+            <div class="form-grid-2" style="gap:8px;">
+              <select name="type" id="tpl-type-select" aria-label="Tipo">
+                <option value="expense">Gasto</option>
+                <option value="income">Ingreso</option>
+                <option value="saving">Ahorro</option>
+              </select>
+              <input type="number" name="amount" min="0.01" step="0.01" class="money" placeholder="Monto" required />
+            </div>
+            <div class="form-grid-2" style="gap:8px;">
+              <select name="categoryId" id="tpl-cat-select" aria-label="Categoría">${allCats.map((c) => `<option value="${escapeHtml(c.id)}" data-cat-type="${c.type}">${escapeHtml(c.name)}</option>`).join('')}</select>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <select name="currency" aria-label="Moneda">${curOptions}</select>
+                <input type="number" name="dayOfMonth" min="1" max="31" value="1" class="num" title="Día del mes" aria-label="Día del mes" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Guardar plantilla</button>
+          </form>
+        </details>
       </div>
     </section>
 
@@ -296,6 +436,81 @@ export function renderTransactionsView(container, state, ctx) {
   container.querySelectorAll('[data-flag-sub]').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.flagSubscription(btn.dataset.flagSub, btn.dataset.nextStatus);
+    });
+  });
+
+  // Budgets handlers
+  container.querySelector('#budget-add-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const catId = String(fd.get('categoryId') || '');
+    const limit = Number(fd.get('limit')) || 0;
+    const cur = String(fd.get('currency') || primary);
+    if (!catId || limit <= 0) return;
+    store.setCategoryBudget(catId, limit, cur);
+    showToast('Presupuesto mensual guardado.');
+  });
+
+  container.querySelectorAll('[data-del-budget]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.deleteCategoryBudget(btn.dataset.delBudget);
+      showToast('Tope eliminado.');
+    });
+  });
+
+  // Recurring templates handlers
+  const tplTypeSel = container.querySelector('#tpl-type-select');
+  const tplCatSel = container.querySelector('#tpl-cat-select');
+  const syncTplCats = () => {
+    if (!tplTypeSel || !tplCatSel) return;
+    const list = getCategoriesByType(tplTypeSel.value, store.getState().customCategories);
+    tplCatSel.innerHTML = list
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.isCustom ? ' ★' : ''}</option>`)
+      .join('');
+  };
+  if (tplTypeSel) {
+    syncTplCats();
+    tplTypeSel.addEventListener('change', syncTplCats);
+  }
+
+  container.querySelector('#tpl-add-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const type = String(fd.get('type') || 'expense');
+    const catId = String(fd.get('categoryId') || 'otros_gastos');
+    const cat = getCategoryById(catId, store.getState().customCategories);
+    const created = store.addRecurringTemplate({
+      description: String(fd.get('description') || '').trim(),
+      type,
+      amount: Number(fd.get('amount')) || 0,
+      currency: String(fd.get('currency') || primary),
+      categoryId: catId,
+      bucket: type === 'income' ? 'income' : type === 'saving' ? 'saving' : cat.bucket || 'want',
+      dayOfMonth: Number(fd.get('dayOfMonth')) || 1,
+      active: true,
+    });
+    if (created) {
+      showToast(`Plantilla "${created.description}" creada.`);
+    }
+  });
+
+  container.querySelectorAll('[data-apply-tpl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const res = store.applyRecurringTemplate(btn.dataset.applyTpl, ctx.selectedMonthKey);
+      if (res?.ok) showToast('Movimiento recurrente cargado en este mes.');
+    });
+  });
+
+  container.querySelector('#btn-apply-all-tpl')?.addEventListener('click', () => {
+    const ids = recurring.pending.map((t) => t.id);
+    const count = store.applyAllPendingRecurring(ctx.selectedMonthKey, ids);
+    if (count > 0) showToast(`Se cargaron ${count} movimientos recurrentes en el mes.`);
+  });
+
+  container.querySelectorAll('[data-del-tpl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.deleteRecurringTemplate(btn.dataset.delTpl);
+      showToast('Plantilla eliminada.');
     });
   });
 }

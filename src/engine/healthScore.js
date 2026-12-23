@@ -68,7 +68,7 @@ export function computeFinancialHealth(state, selectedMonthKey) {
 
   for (const tx of monthTxs) {
     const amountPrimary = convertAmount(tx.amount, tx.currency, primary, rates);
-    const cat = getCategoryById(tx.categoryId);
+    const cat = getCategoryById(tx.categoryId, state?.customCategories);
     const bucket = tx.bucket || cat.bucket;
 
     if (tx.type === 'income') {
@@ -109,7 +109,7 @@ export function computeFinancialHealth(state, selectedMonthKey) {
     const mNeeds = transactions
       .filter((t) => t.type === 'expense' && getMonthKey(t.date) === mKey)
       .reduce((sum, t) => {
-        const cat = getCategoryById(t.categoryId);
+        const cat = getCategoryById(t.categoryId, state?.customCategories);
         const b = t.bucket || cat.bucket;
         return b === 'need' ? sum + convertAmount(t.amount, t.currency, primary, rates) : sum;
       }, 0);

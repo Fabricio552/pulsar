@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pulsar-v10';
+const CACHE_NAME = 'pulsar-v11';
 const APP_SHELL = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const APP_SHELL = [
   './src/engine/debtPlanner.js',
   './src/engine/decisionEngine.js',
   './src/engine/habitsEngine.js',
+  './src/engine/planningEngine.js',
   './src/engine/csvImport.js',
   './src/engine/coach.js',
   './src/components/icons.js',

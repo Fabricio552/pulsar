@@ -23,6 +23,13 @@ Aplicación web progresiva (**PWA**) y **100% local-first** diseñada para diagn
 - **Cruce emocional × gasto** y **retos con impacto real** (`#habitos`): correlaciona tu ánimo con el gasto hormiga diario y permite transferir el ahorro liberado de los retos.
 - **Pulsar Coach 100% local**: responde con tus números reales sobre *"Libre hoy"*, pausas 48h, resumen semanal, emociones, decisiones y deudas.
 
+### Fase 3 — Categorías programables, gráficos interactivos y planificación
+- **Categorías personalizadas programables**: creá categorías propias desde *Configuración* o en línea desde *Registrar movimiento* con nombre, tipo, cubo 50/30/20, color, evaluación hormiga y **palabras clave** que auto-clasifican movimientos nuevos e importaciones CSV.
+- **Gráficos interactivos**: tooltips dinámicos por hover, foco de teclado y toque móvil en **Flujo 6 meses**, **Donut de categorías** (sincronizado con la leyenda y topes de presupuesto), **Barra 50/30/20** y **Curva de deudas** (exploración mes a mes con guía vertical).
+- **Presupuestos mensuales por categoría**: topes con barras de avance, alertas al **80%** y **≥100%** integradas en *Movimientos*, *Pulso semanal* y el *Coach*.
+- **Plantillas de movimientos recurrentes**: ingresos, gastos y ahorros fijos aplicables en 1 clic por mes sin duplicados.
+- **Comparativa mes a mes y recordatorio de respaldo**: deltas frente al mes previo en *Salud Financiera* y aviso configurable para exportar copia JSON local.
+
 ---
 
 ## Privacidad y seguridad
@@ -56,7 +63,7 @@ python server.py --port 8080
 ```
 
 - App local: `http://127.0.0.1:8080/`
-- Suite de tests unitarios (19 pruebas): `http://127.0.0.1:8080/tests.html`
+- Suite de tests unitarios (25 pruebas): `http://127.0.0.1:8080/tests.html`
 
 Para probarla desde el celular en la misma red Wi-Fi:
 

@@ -13,6 +13,11 @@ import {
   computeDailyFreeBudget,
   evaluateCoolingQueue,
 } from './habitsEngine.js';
+import {
+  computeMonthComparison,
+  evaluateCategoryBudgets,
+  evaluateRecurringTemplates,
+} from './planningEngine.js';
 
 export function buildFinancialContextSummary(state, selectedMonthKey) {
   const health = computeFinancialHealth(state, selectedMonthKey);
@@ -40,6 +45,8 @@ export function buildFinancialContextSummary(state, selectedMonthKey) {
 
   const daily = computeDailyFreeBudget(state, selectedMonthKey);
   const cooling = evaluateCoolingQueue(state, selectedMonthKey);
+  const budgets = evaluateCategoryBudgets(state, selectedMonthKey);
+  const recurring = evaluateRecurringTemplates(state, selectedMonthKey);
 
   return [
     `Mes analizado: ${formatMonthLabel(selectedMonthKey)} | Moneda principal: ${p}`,
@@ -47,6 +54,7 @@ export function buildFinancialContextSummary(state, selectedMonthKey) {
     `Ingresos del mes: ${formatMoney(health.metrics.income, p)} | Gastos: ${formatMoney(health.metrics.expenses, p)} | Dinero libre real: ${formatMoney(health.metrics.remainingFreeMoney, p)} | Tasa de ahorro: ${Math.round(health.metrics.savingsRate * 100)}%`,
     `Libre hoy: ${formatMoney(daily.freeToday, p)} (cupo diario ${formatMoney(daily.dailyBaseBudget, p)}, faltan ${daily.daysRemaining} días para el cobro del ${daily.nextPaydayLabel})`,
     `Pausa 48h: ${cooling.waiting.length} en espera (${cooling.readyCount} listas) | Salvado de impulsos: ${formatMoney(cooling.totalSavedFromImpulses, p)}`,
+    `Presupuestos por categoría: ${budgets.items.length} configurados (${budgets.overCount} excedidos, ${budgets.warnCount} en alerta ≥80%) | Plantillas pendientes: ${recurring.pendingCount}`,
     `Regla 50/30/20 actual: Necesidades ${Math.round(health.buckets.needPct)}% / Deseos ${Math.round(health.buckets.wantPct)}% / Ahorro ${Math.round(health.buckets.savingPct)}%`,
     `Fondo de emergencia: ${formatMoney(health.metrics.emergencyFundTotal, p)} (${health.metrics.emergencyMonths.toFixed(1)} meses de gastos esenciales, meta ${health.metrics.emergencyTargetMonths} meses)`,
     `Gastos hormiga del mes: ${health.leaks.antExpenses.count} compras = ${formatMoney(health.leaks.antExpenses.monthlyTotal, p)} (${formatMoney(health.leaks.antExpenses.annualTotal, p)}/año)`,
@@ -186,8 +194,63 @@ export function answerLocally(question, state, selectedMonthKey) {
     );
   }
 
-  // 6. 50/30/20 rule
-  if (q.includes('50') || q.includes('30') || q.includes('20') || q.includes('presupuesto')) {
+  // 6a. Category budgets & limits
+  if (
+    q.includes('presupuesto') ||
+    q.includes('tope') ||
+    q.includes('limite') ||
+    q.includes('categoria')
+  ) {
+    const budgets = evaluateCategoryBudgets(state, selectedMonthKey);
+    if (!budgets.items.length) {
+      return (
+        `Todavía no configuraste topes por categoría.\n\n` +
+        `Podés crearlos en **Movimientos y Fugas → Presupuestos del mes** (también funcionan con tus categorías personalizadas). ` +
+        `Tu distribución actual **50/30/20** es ${Math.round(health.buckets.needPct)}% necesidades / ${Math.round(health.buckets.wantPct)}% deseos / ${Math.round(health.buckets.savingPct)}% ahorro.`
+      );
+    }
+    const rows = budgets.items
+      .slice(0, 5)
+      .map((b) => {
+        const flag = b.status === 'over' ? ' (EXCEDIDO)' : b.status === 'warn' ? ' (≥80%)' : '';
+        return `• **${b.name}:** ${formatMoney(b.spentPrimary, p)} / ${formatMoney(b.limitPrimary, p)} (${Math.round(b.pct)}%)${flag}`;
+      })
+      .join('\n');
+    return (
+      `**Estado de tus presupuestos en ${formatMonthLabel(selectedMonthKey)}:**\n` +
+      `Total usado: **${formatMoney(budgets.totalSpent, p)} / ${formatMoney(budgets.totalBudgeted, p)} (${Math.round(budgets.overallPct)}%)** · ${budgets.overCount} excedidos · ${budgets.warnCount} en alerta.\n\n` +
+      rows
+    );
+  }
+
+  // 6b. Month comparison & recurring templates
+  if (
+    q.includes('compar') ||
+    q.includes('mes anterior') ||
+    q.includes('recurrente') ||
+    q.includes('plantilla')
+  ) {
+    const comp = computeMonthComparison(state, selectedMonthKey);
+    const rec = evaluateRecurringTemplates(state, selectedMonthKey);
+    const fmtDelta = (m) => {
+      const sign = m.delta >= 0 ? '+' : '';
+      const pctStr = m.deltaPct === null ? '' : ` (${sign}${Math.round(m.deltaPct)}%)`;
+      return `${sign}${formatMoney(m.delta, p)}${pctStr}`;
+    };
+    return (
+      `**Comparativa vs. ${formatMonthLabel(comp.prevMonthKey)}:**\n` +
+      (comp.hasPrevData
+        ? `• **Ingresos:** ${formatMoney(comp.income.current, p)} (${fmtDelta(comp.income)})\n` +
+          `• **Gastos:** ${formatMoney(comp.expenses.current, p)} (${fmtDelta(comp.expenses)})\n` +
+          `• **Flujo neto:** ${formatMoney(comp.net.current, p)} (${fmtDelta(comp.net)})\n` +
+          `• **Gastos hormiga:** ${formatMoney(comp.antExpenses.current, p)} (${fmtDelta(comp.antExpenses)})\n\n`
+        : 'Todavía no hay datos en el mes anterior para comparar.\n\n') +
+      `**Plantillas recurrentes:** ${rec.pendingCount} ${rec.pendingCount === 1 ? 'pendiente' : 'pendientes'} de aplicar en ${formatMonthLabel(selectedMonthKey)}.`
+    );
+  }
+
+  // 6c. 50/30/20 rule
+  if (q.includes('50') || q.includes('30') || q.includes('20')) {
     return (
       `Tu distribución **50 / 30 / 20** en ${formatMonthLabel(selectedMonthKey)} es:\n\n` +
       `• **Necesidades:** ${Math.round(health.buckets.needPct)}% (${formatMoney(health.buckets.need, p)}) — Ideal: ≤ 50%\n` +

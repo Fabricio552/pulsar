@@ -189,15 +189,21 @@ export const CATEGORIES = [
   },
 ];
 
+export const CATEGORY_COLOR_PALETTE = [
+  '#0D9468',
+  '#0284C7',
+  '#6366F1',
+  '#8B5CF6',
+  '#EC4899',
+  '#E11D48',
+  '#F97316',
+  '#F59E0B',
+  '#14B8A6',
+  '#64748B',
+];
+
 const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
-
-export function getCategoryById(id) {
-  return CATEGORY_MAP[id] || CATEGORY_MAP.otros_gastos;
-}
-
-export function getCategoriesByType(type) {
-  return CATEGORIES.filter((c) => c.type === type);
-}
+let customCategoriesRegistry = [];
 
 export function normalizeText(text) {
   return String(text || '')
@@ -208,10 +214,81 @@ export function normalizeText(text) {
     .trim();
 }
 
+export function normalizeCustomCategory(raw) {
+  const name = String(raw?.name || '').trim().slice(0, 48);
+  const validTypes = ['expense', 'income', 'saving'];
+  const type = validTypes.includes(raw?.type) ? raw.type : 'expense';
+  let bucket = raw?.bucket;
+  if (type === 'income') bucket = 'income';
+  else if (type === 'saving') bucket = 'saving';
+  else bucket = bucket === 'need' ? 'need' : 'want';
+
+  const rawId = String(raw?.id || '').trim();
+  const slugBase = normalizeText(name)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  const safeId =
+    rawId && !CATEGORY_MAP[rawId]
+      ? rawId
+      : `custom_${slugBase || 'cat'}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const rawColor = String(raw?.color || '').trim();
+  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : CATEGORY_COLOR_PALETTE[0];
+
+  const rawKeywords = Array.isArray(raw?.keywords)
+    ? raw.keywords
+    : typeof raw?.keywords === 'string'
+      ? raw.keywords.split(',')
+      : [];
+  const normName = normalizeText(name);
+  const kwSet = new Set();
+  for (const kw of rawKeywords) {
+    const clean = normalizeText(kw);
+    if (clean) kwSet.add(clean);
+  }
+  if (normName && kwSet.size === 0) kwSet.add(normName);
+
+  return {
+    id: safeId,
+    name: name || 'Categoría personalizada',
+    type,
+    bucket,
+    color,
+    icon: 'tag',
+    isAntCandidate: type === 'expense' ? Boolean(raw?.isAntCandidate) : false,
+    keywords: Array.from(kwSet),
+    isCustom: true,
+  };
+}
+
+export function setCustomCategories(list) {
+  customCategoriesRegistry = Array.isArray(list) ? list.map(normalizeCustomCategory) : [];
+}
+
+function resolveCustomList(customList) {
+  return Array.isArray(customList) ? customList : customCategoriesRegistry;
+}
+
+export function getAllCategories(customList = undefined) {
+  return [...CATEGORIES, ...resolveCustomList(customList)];
+}
+
+export function getCategoryById(id, customList = undefined) {
+  const list = resolveCustomList(customList);
+  const foundCustom = list.find((c) => c.id === id);
+  if (foundCustom) return foundCustom;
+  return CATEGORY_MAP[id] || CATEGORY_MAP.otros_gastos;
+}
+
+export function getCategoriesByType(type, customList = undefined) {
+  return getAllCategories(customList).filter((c) => c.type === type);
+}
+
 /**
  * Suggests the best matching category ID from a transaction description and type.
  */
-export function suggestCategory(description, type = 'expense') {
+export function suggestCategory(description, type = 'expense', customList = undefined) {
   const norm = normalizeText(description);
   if (!norm) {
     if (type === 'income') return 'salario';
@@ -219,14 +296,17 @@ export function suggestCategory(description, type = 'expense') {
     return 'otros_gastos';
   }
 
-  const candidates = CATEGORIES.filter((c) => c.type === type);
+  const candidates = getCategoriesByType(type, customList);
   let best = null;
   let bestScore = 0;
 
   for (const cat of candidates) {
-    for (const kw of cat.keywords) {
-      if (norm.includes(kw)) {
-        const score = kw.length + (norm === kw ? 10 : 0);
+    const customBonus = cat.isCustom ? 2 : 0;
+    const kwList = Array.isArray(cat.keywords) ? cat.keywords : [];
+    for (const kw of kwList) {
+      const normKw = normalizeText(kw);
+      if (normKw && norm.includes(normKw)) {
+        const score = normKw.length + (norm === normKw ? 10 : 0) + customBonus;
         if (score > bestScore) {
           bestScore = score;
           best = cat.id;

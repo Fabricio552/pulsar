@@ -21,6 +21,19 @@ import {
   getISOWeekKey,
 } from './habitsEngine.js';
 import { autoMapColumns, buildPreviewTransactions, parseAmountString, parseCSVText, parseDateString } from './csvImport.js';
+import {
+  getCategoriesByType,
+  getCategoryById,
+  setCustomCategories,
+  suggestCategory,
+} from '../state/categories.js';
+import {
+  buildClampedDateForMonth,
+  computeMonthComparison,
+  evaluateBackupStatus,
+  evaluateCategoryBudgets,
+  evaluateRecurringTemplates,
+} from './planningEngine.js';
 import { answerLocally } from './coach.js';
 
 const tests = [];
@@ -447,6 +460,144 @@ test('Retos con impacto real calculan monto liberable y Coach local responde sob
 
   const rWeekly = answerLocally('Resumen de esta semana', demo, currentMonth);
   assert(rWeekly.includes('Resumen semanal') && rWeekly.includes('Vencimientos'), 'Coach responde resumen semanal');
+});
+
+// 17. Phase 3: Custom programmable categories & CSV auto-classification
+test('Categorías personalizadas programables con palabras clave se resuelven en sugerencias y CSV', () => {
+  const custom = [
+    {
+      id: 'custom_mascotas',
+      name: 'Mascotas',
+      type: 'expense',
+      bucket: 'need',
+      color: '#14B8A6',
+      isAntCandidate: false,
+      keywords: ['veterinaria', 'petshop', 'alimento perro'],
+    },
+  ];
+  setCustomCategories(custom);
+  try {
+    assert(getCategoryById('custom_mascotas').name === 'Mascotas', 'Obtiene categoría personalizada');
+    assert(getCategoriesByType('expense').some((c) => c.id === 'custom_mascotas'), 'Incluida en lista de gastos');
+    assert(suggestCategory('Consulta veterinaria anual', 'expense') === 'custom_mascotas', 'Auto-sugiere por palabra clave');
+
+    const preview = buildPreviewTransactions(
+      [['15/12/2026', 'Compra en Petshop Central', '-45,00', 'USD']],
+      { dateIdx: 0, descIdx: 1, amountIdx: 2, currencyIdx: 3, typeIdx: -1 },
+      'USD',
+      [],
+      custom
+    );
+    assert(preview.items[0].categoryId === 'custom_mascotas', 'CSV auto-clasifica con categoría personalizada');
+    assert(preview.items[0].bucket === 'need', 'CSV respeta cubo 50/30/20 de categoría personalizada');
+  } finally {
+    setCustomCategories([]);
+  }
+});
+
+// 18. Phase 3: Monthly category budgets (ok / warn / over + multicurrency + custom)
+test('Presupuestos por categoría detectan estados ok, alerta ≥80% y superado ≥100% en multimoneda', () => {
+  const s = createEmptyState('USD');
+  s.customCategories = [
+    { id: 'custom_pets', name: 'Mascotas', type: 'expense', bucket: 'need', color: '#0284C7', keywords: ['vet'] },
+  ];
+  s.settings.exchangeRates = { ...s.settings.exchangeRates, EUR: 0.9 };
+  s.categoryBudgets = {
+    supermercado: { limit: 200, currency: 'USD' },
+    restaurantes: { limit: 100, currency: 'USD' },
+    custom_pets: { limit: 100, currency: 'USD' },
+  };
+  s.transactions = [
+    { id: 'b1', date: '2026-12-03', type: 'expense', amount: 90, currency: 'USD', categoryId: 'supermercado', bucket: 'need', description: 'Súper' },
+    { id: 'b2', date: '2026-12-06', type: 'expense', amount: 85, currency: 'USD', categoryId: 'restaurantes', bucket: 'want', description: 'Cenas' },
+    { id: 'b3', date: '2026-12-08', type: 'expense', amount: 100, currency: 'EUR', categoryId: 'custom_pets', bucket: 'need', description: 'Vet EUR' },
+  ];
+
+  const evalRes = evaluateCategoryBudgets(s, '2026-12');
+  assert(evalRes.overCount === 1 && evalRes.warnCount === 1, '1 superado y 1 en alerta');
+  assert(evalRes.byCategoryId.supermercado.status === 'ok', 'Supermercado 45% es ok');
+  assert(evalRes.byCategoryId.restaurantes.status === 'warn', 'Restaurantes 85% es warn');
+  assert(evalRes.byCategoryId.custom_pets.status === 'over', 'Mascotas >100% (100 EUR > 100 USD) es over');
+  assert(evalRes.items[0].categoryId === 'custom_pets', 'Ordena superado primero');
+});
+
+// 19. Phase 3: Recurring templates pending/applied & February date clamping
+test('Plantillas recurrentes detectan pendientes vs aplicadas y ajustan día 31 en febrero', () => {
+  assert(buildClampedDateForMonth('2026-02', 31) === '2026-02-28', 'Febrero no bisiesto ajusta a 28');
+  assert(buildClampedDateForMonth('2024-02', 31) === '2024-02-29', 'Febrero bisiesto ajusta a 29');
+
+  const s = createEmptyState('USD');
+  s.recurringTemplates = [
+    { id: 't1', description: 'Alquiler', type: 'expense', amount: 700, currency: 'USD', categoryId: 'vivienda', bucket: 'need', dayOfMonth: 2, active: true, appliedMonths: ['2026-12'] },
+    { id: 't2', description: 'Spotify Duo', type: 'expense', amount: 15, currency: 'USD', categoryId: 'suscripciones', bucket: 'want', dayOfMonth: 5, active: true, appliedMonths: [] },
+    { id: 't3', description: 'Internet Fibra', type: 'expense', amount: 40, currency: 'USD', categoryId: 'vivienda', bucket: 'need', dayOfMonth: 10, active: true, appliedMonths: [] },
+    { id: 't4', description: 'Pausada', type: 'expense', amount: 20, currency: 'USD', categoryId: 'ocio', bucket: 'want', dayOfMonth: 15, active: false, appliedMonths: [] },
+  ];
+  s.transactions = [
+    { id: 'tx1', date: '2026-12-05', type: 'expense', amount: 15, currency: 'USD', categoryId: 'suscripciones', bucket: 'want', description: 'Spotify Duo' },
+  ];
+
+  const rec = evaluateRecurringTemplates(s, '2026-12');
+  assert(rec.applied.length === 2, 'Detecta aplicada por appliedMonths y por transacción coincidente');
+  assert(rec.pending.length === 1 && rec.pending[0].id === 't3', 'Solo Internet Fibra queda pendiente');
+  assert(rec.inactive.length === 1, 'Separa plantillas inactivas');
+  assertClose(rec.totalPendingExpense, 40, 0.01, 'Total pendiente de gasto = 40');
+});
+
+// 20. Phase 3: Month-over-month comparison deltas
+test('Comparativa mes a mes calcula deltas y porcentajes exactos con semántica positiva/negativa', () => {
+  const s = createEmptyState('USD');
+  s.transactions = [
+    { id: 'p1', date: '2026-11-01', type: 'income', amount: 2000, currency: 'USD', categoryId: 'salario', bucket: 'income', description: 'Sueldo' },
+    { id: 'p2', date: '2026-11-05', type: 'expense', amount: 1000, currency: 'USD', categoryId: 'vivienda', bucket: 'need', description: 'Alquiler' },
+    { id: 'p3', date: '2026-11-08', type: 'expense', amount: 10, currency: 'USD', categoryId: 'cafe_snacks', bucket: 'want', description: 'Café' },
+    { id: 'c1', date: '2026-12-01', type: 'income', amount: 2400, currency: 'USD', categoryId: 'salario', bucket: 'income', description: 'Sueldo' },
+    { id: 'c2', date: '2026-12-05', type: 'expense', amount: 800, currency: 'USD', categoryId: 'vivienda', bucket: 'need', description: 'Alquiler' },
+    { id: 'c3', date: '2026-12-08', type: 'expense', amount: 5, currency: 'USD', categoryId: 'cafe_snacks', bucket: 'want', description: 'Café' },
+  ];
+
+  const comp = computeMonthComparison(s, '2026-12');
+  assert(comp.hasPrevData === true, 'Detecta mes previo con datos');
+  assertClose(comp.income.delta, 400, 0.01, 'Delta ingresos +400');
+  assertClose(comp.income.deltaPct, 20, 0.1, 'Ingresos +20%');
+  assert(comp.income.isPositiveChange === true, 'Subir ingresos es positivo');
+  assertClose(comp.expenses.delta, -205, 0.01, 'Delta gastos -205');
+  assert(comp.expenses.isPositiveChange === true, 'Bajar gastos es positivo');
+  assert(comp.antExpenses.isPositiveChange === true, 'Bajar gastos hormiga es positivo');
+});
+
+// 21. Phase 3: Smart backup reminder status
+test('Recordatorio de respaldo se activa solo en modo real vencido y se apaga al exportar', () => {
+  const ref = new Date('2026-12-23T12:00:00Z');
+  const demo = createDemoState();
+  assert(evaluateBackupStatus(demo, ref).shouldRemind === false, 'Silencioso en modo demo');
+
+  const real = createEmptyState('USD');
+  real.transactions = [
+    { id: '1', date: '2026-12-01', type: 'income', amount: 1000, currency: 'USD', categoryId: 'salario', bucket: 'income', description: 'Sueldo' },
+    { id: '2', date: '2026-12-02', type: 'expense', amount: 400, currency: 'USD', categoryId: 'vivienda', bucket: 'need', description: 'Alquiler' },
+    { id: '3', date: '2026-12-03', type: 'expense', amount: 100, currency: 'USD', categoryId: 'supermercado', bucket: 'need', description: 'Súper' },
+  ];
+  real.settings.backupReminderDays = 14;
+  real.settings.lastBackupAt = null;
+  assert(evaluateBackupStatus(real, ref).shouldRemind === true, 'Recuerda cuando nunca respaldó');
+
+  real.settings.lastBackupAt = new Date('2026-12-20T12:00:00Z').toISOString();
+  assert(evaluateBackupStatus(real, ref).shouldRemind === false, 'No molesta si respaldó hace 3 días');
+
+  real.settings.lastBackupAt = new Date('2026-12-01T12:00:00Z').toISOString();
+  assert(evaluateBackupStatus(real, ref).shouldRemind === true, 'Recuerda tras superar 14 días');
+});
+
+// 22. Phase 3: Coach budget & comparison intents
+test('Coach local Fase 3 responde sobre presupuestos por categoría y comparativa mensual', () => {
+  const demo = createDemoState();
+  const currentMonth = getTodayISO().slice(0, 7);
+  const rBudget = answerLocally('¿Cómo van mis presupuestos por categoría?', demo, currentMonth);
+  assert(rBudget.includes('presupuestos') && rBudget.includes('Supermercado'), 'Coach responde estado de presupuestos');
+
+  const rComp = answerLocally('Comparame este mes con el mes anterior', demo, currentMonth);
+  assert(rComp.includes('Comparativa') && rComp.includes('Plantillas recurrentes'), 'Coach responde comparativa y plantillas');
 });
 
 export async function runAllTests() {

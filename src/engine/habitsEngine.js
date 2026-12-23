@@ -23,6 +23,7 @@ import {
   simulateDebtPayoff,
   simulateDebtWithCustomSchedule,
 } from './debtPlanner.js';
+import { evaluateCategoryBudgets } from './planningEngine.js';
 
 export const MOOD_META = {
   tranquilo: { id: 'tranquilo', label: 'Tranquilo', group: 'calm', color: '#059669' },
@@ -353,7 +354,7 @@ export function buildWeeklyCheckInSummary(state, selectedMonthKey, referenceDate
     if (avg3m <= 0) continue;
     const projected = currentAmt / monthProgress;
     if (projected >= avg3m * 1.2 && projected - avg3m >= minDiffPrimary) {
-      const cat = getCategoryById(catId);
+      const cat = getCategoryById(catId, state?.customCategories);
       const excessPct = Math.round(((projected - avg3m) / avg3m) * 100);
       categoryAlerts.push({
         categoryId: catId,
@@ -406,7 +407,7 @@ export function buildWeeklyCheckInSummary(state, selectedMonthKey, referenceDate
     if (tx.categoryId === 'deuda') {
       weeklyDebtPaid += amt;
     }
-    const cat = getCategoryById(tx.categoryId);
+    const cat = getCategoryById(tx.categoryId, state?.customCategories);
     const isAnt = amt > 0 && amt <= thresholdPrimary && (Boolean(cat.isAntCandidate) || tx.bucket === 'want');
     if (isAnt) {
       last7DaysAntCount += 1;
@@ -416,14 +417,27 @@ export function buildWeeklyCheckInSummary(state, selectedMonthKey, referenceDate
 
   const coolingQueue = evaluateCoolingQueue(state, currentMonthKey, referenceDate);
   const readyCoolingCount = coolingQueue.readyCount;
+  const budgets = evaluateCategoryBudgets(state, currentMonthKey);
 
-  // Unified early alerts (max 4, ordered by urgency)
+  // Unified early alerts (max 5, ordered by urgency)
   const earlyAlerts = [];
   if (health.metrics.remainingFreeMoney < 0) {
     earlyAlerts.push({
       severity: 'danger',
       title: `Déficit proyectado de ${formatMoney(Math.abs(health.metrics.remainingFreeMoney), primary)}`,
       detail: 'Tus gastos + mínimos de deuda superan tus ingresos del mes.',
+      route: '#movimientos',
+    });
+  }
+  const topBudgetAlert = budgets.items.find((b) => b.status === 'over' || b.status === 'warn');
+  if (topBudgetAlert) {
+    earlyAlerts.push({
+      severity: topBudgetAlert.status === 'over' ? 'danger' : 'warn',
+      title:
+        topBudgetAlert.status === 'over'
+          ? `Tope superado en ${topBudgetAlert.name} (${Math.round(topBudgetAlert.pct)}%)`
+          : `${topBudgetAlert.name} al ${Math.round(topBudgetAlert.pct)}% de su tope`,
+      detail: `Gastaste ${formatMoney(topBudgetAlert.spentPrimary, primary)} de ${formatMoney(topBudgetAlert.limitPrimary, primary)}.`,
       route: '#movimientos',
     });
   }
@@ -503,7 +517,7 @@ export function analyzeMoodSpendingCorrelation(state) {
   for (const tx of transactions) {
     if (tx.type !== 'expense' || !tx.date) continue;
     const amt = convertAmount(tx.amount, tx.currency || primary, primary, rates);
-    const cat = getCategoryById(tx.categoryId);
+    const cat = getCategoryById(tx.categoryId, state?.customCategories);
     const isWant = (tx.bucket || cat.bucket) === 'want';
     const isAnt = amt > 0 && amt <= thresholdPrimary && (Boolean(cat.isAntCandidate) || isWant);
 

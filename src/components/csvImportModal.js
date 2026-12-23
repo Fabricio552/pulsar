@@ -97,7 +97,8 @@ export function openCSVImportModal() {
 
   const renderStep2 = () => {
     const existing = store.getState().transactions;
-    previewResult = buildPreviewTransactions(parsed.rows, mapping, defaultCurrency, existing);
+    const customCats = store.getState().customCategories;
+    previewResult = buildPreviewTransactions(parsed.rows, mapping, defaultCurrency, existing, customCats);
     const importable = previewResult.items.filter((i) => !i.isDuplicate);
     const dupCount = previewResult.items.length - importable.length;
 
@@ -118,7 +119,7 @@ export function openCSVImportModal() {
     const previewRows = previewResult.items
       .slice(0, 12)
       .map((item) => {
-        const cat = getCategoryById(item.categoryId);
+        const cat = getCategoryById(item.categoryId, customCats);
         return `
           <tr class="${item.isDuplicate ? 'row-duplicate' : ''}">
             <td>${escapeHtml(formatDateShort(item.date))}</td>

@@ -8,7 +8,7 @@ import { CURRENCIES, convertAmount, escapeHtml, formatMoney, getTodayISO } from 
 import { computeFinancialHealth } from '../engine/healthScore.js';
 import { computeDebtMonthlyInterest, simulateDebtPayoff } from '../engine/debtPlanner.js';
 import { buildInstallmentsProjection } from '../engine/decisionEngine.js';
-import { renderDebtCurveChart } from '../components/charts.js';
+import { bindInteractiveCharts, renderDebtCurveChart } from '../components/charts.js';
 import { openDecisionModal } from '../components/decisionModal.js';
 import { confirmDialog, showToast } from '../components/toast.js';
 import { store } from '../state/store.js';
@@ -793,6 +793,8 @@ export function renderGoalsDebtsView(container, state, ctx) {
     });
   });
 
+  bindInteractiveCharts(container);
+
   // Smooth slider/number sync in-place without losing input focus
   const slider = container.querySelector('#debt-extra-slider');
   const numInput = container.querySelector('#debt-extra-number');
@@ -803,7 +805,10 @@ export function renderGoalsDebtsView(container, state, ctx) {
     if (slider && document.activeElement !== slider) slider.value = String(clean);
     if (numInput && document.activeElement !== numInput) numInput.value = String(clean);
     const liveSim = simulateDebtPayoff(store.getState().debts, clean, primary, rates);
-    if (resultsEl) resultsEl.innerHTML = renderDebtSimResultsHTML(liveSim);
+    if (resultsEl) {
+      resultsEl.innerHTML = renderDebtSimResultsHTML(liveSim);
+      bindInteractiveCharts(resultsEl);
+    }
     if (reasonEl) reasonEl.textContent = liveSim.recommendationReason;
   };
   const commitSimulation = (val) => {

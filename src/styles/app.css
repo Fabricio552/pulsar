@@ -1528,6 +1528,309 @@ dialog::backdrop {
   border: 1px solid var(--border-subtle);
 }
 
+/* Phase 3: Interactive Charts, Custom Categories, Budgets, Recurring Templates, Comparison & Backup */
+.chart-container,
+.donut-layout,
+.rule-bars {
+  position: relative;
+}
+
+.chart-tooltip {
+  position: absolute;
+  z-index: 40;
+  pointer-events: none;
+  min-width: 168px;
+  max-width: 240px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.79rem;
+  line-height: 1.38;
+}
+
+.chart-tooltip .tt-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+  font-size: 0.82rem;
+}
+
+.chart-tooltip .tt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.chart-tooltip .tt-row.muted,
+.chart-tooltip .muted {
+  color: inherit;
+  opacity: 0.78;
+}
+
+.chart-tooltip .tt-note {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 0.74rem;
+  opacity: 0.92;
+}
+
+.chart-tooltip .text-pos {
+  color: #34d399;
+}
+
+.chart-tooltip .text-neg {
+  color: #fb7185;
+}
+
+.chart-col-highlight {
+  fill: var(--accent-soft);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.chart-group.is-active .chart-col-highlight {
+  opacity: 0.85;
+}
+
+.chart-hit,
+.debt-hit-overlay {
+  fill: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.chart-hit:focus-visible,
+.donut-seg:focus-visible,
+.debt-hit-overlay:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.donut-seg {
+  cursor: pointer;
+  transition: opacity 0.16s ease, stroke-width 0.16s ease;
+  outline: none;
+}
+
+.donut-layout.has-active .donut-seg:not(.is-active) {
+  opacity: 0.32;
+}
+
+.donut-seg.is-active {
+  stroke-width: 26;
+}
+
+.donut-center-pct {
+  font-size: 0.62rem;
+  fill: var(--text-muted);
+  font-weight: 600;
+}
+
+.donut-legend-item {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.donut-legend-item:hover,
+.donut-legend-item:focus-visible,
+.donut-legend-item.is-active {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.donut-layout.has-active .donut-legend-item:not(.is-active) {
+  opacity: 0.55;
+}
+
+.stacked-bar:not(.stacked-bar-ref) .seg {
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.14s ease;
+  outline: none;
+}
+
+.stacked-bar:not(.stacked-bar-ref) .seg:hover,
+.stacked-bar:not(.stacked-bar-ref) .seg:focus-visible,
+.stacked-bar:not(.stacked-bar-ref) .seg.is-active {
+  filter: brightness(1.08);
+}
+
+.chart-hint {
+  margin-left: auto;
+  font-style: italic;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.inline-link-btn:hover {
+  text-decoration: underline;
+}
+
+.inline-cat-creator {
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.inline-cat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.85rem;
+}
+
+.color-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.color-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.color-swatch.active {
+  border-color: var(--bg-surface);
+  box-shadow: 0 0 0 2px var(--text-primary);
+  transform: scale(1.1);
+}
+
+.custom-cat-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.budget-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.budget-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: var(--bg-surface-alt);
+}
+
+.budget-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.budget-form {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr 0.7fr auto;
+  gap: 8px;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.tpl-details summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.tpl-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.tpl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.comp-card {
+  padding: 13px 15px;
+}
+
+.backup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  background: var(--warning-soft);
+  font-size: 0.87rem;
+}
+
+.backup-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 980px) {
+  .comparison-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .budget-form {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 /* Responsive Tablet & Mobile */
 @media (max-width: 980px) {
   .grid-4 {
@@ -1640,6 +1943,18 @@ dialog::backdrop {
   .tab-btn {
     padding: 7px 9px;
     font-size: 0.78rem;
+  }
+
+  .comparison-grid,
+  .budget-form,
+  .tpl-form .form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .backup-banner,
+  .backup-meta-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .toast-container {

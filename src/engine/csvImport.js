@@ -215,7 +215,7 @@ function makeDuplicateSignature(dateISO, amountAbs, description) {
   return `${dateISO}|${amountAbs.toFixed(2)}|${normalizeText(description)}`;
 }
 
-export function buildPreviewTransactions(rows, mapping, defaultCurrency = 'USD', existingTransactions = []) {
+export function buildPreviewTransactions(rows, mapping, defaultCurrency = 'USD', existingTransactions = [], customCategories = undefined) {
   const existingSet = new Set(
     existingTransactions.map((tx) =>
       makeDuplicateSignature(tx.date, Math.abs(Number(tx.amount) || 0), tx.description)
@@ -256,8 +256,8 @@ export function buildPreviewTransactions(rows, mapping, defaultCurrency = 'USD',
     const upperCur = String(rawCur || '').trim().toUpperCase();
     const currency = VALID_CURRENCY_CODES.has(upperCur) ? upperCur : defaultCurrency;
 
-    const categoryId = suggestCategory(description, type);
-    const cat = getCategoryById(categoryId);
+    const categoryId = suggestCategory(description, type, customCategories);
+    const cat = getCategoryById(categoryId, customCategories);
     const sig = makeDuplicateSignature(dateISO, amountAbs, description);
     const isDuplicate = existingSet.has(sig) || seenInBatch.has(sig);
     seenInBatch.add(sig);
